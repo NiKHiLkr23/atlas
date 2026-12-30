@@ -1,5 +1,7 @@
 # Atlas
 
+[Play Atlas](https://atlas.nikhilkr23.workers.dev/)
+
 Atlas is a shared board of 400 tiles. Pick a spot to claim it in your color. After three seconds anyone can take it back. A white dot marks your tiles.
 
 Copy the board link to play with someone else. Tabs in the same browser profile share a player. To play against yourself, open the link in a private window. You can also move with the arrow keys and claim with Enter or Space.
@@ -38,6 +40,6 @@ Keep the local server running on port 8787 during the browser test. Set `ATLAS_O
 
 ## Hosting
 
-`npm run deploy:staging` builds and deploys the Worker and static assets with Wrangler. Choose a unique Worker name in `wrangler.jsonc` for your own deployment. Public preview URLs and workers.dev routing are disabled. Attach a custom domain in Cloudflare to make the board reachable.
+`npm run deploy` builds and deploys the Worker and static assets with Wrangler. Choose a unique Worker name in `wrangler.jsonc` for your own deployment. The board runs at the Worker’s public `workers.dev` address. Version preview URLs are disabled.
 
 One object gives the board a single order of moves. It also concentrates traffic in one location. The current design keeps the capture history and guest records, and limits bursts per connected guest in memory. A long-running public board will need storage retention and additional abuse controls.
