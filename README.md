@@ -59,3 +59,7 @@ Open the local URL printed by Wrangler. You don't need a Cloudflare account to r
 ## Deploy
 
 Sign in to Cloudflare with Wrangler, set a unique Worker name in `wrangler.jsonc` and run `npm run deploy`.
+
+### Start a fresh world
+
+In the Cloudflare dashboard, open your Worker and go to **Settings → Variables and Secrets**. Set the text variable `WORLD_VERSION` to an unused value like `v3`, click **Deploy** and refresh the map. Each world has its own tiles, capture history and player names. Reuse a value to go back to that world. The original world is `v1`.

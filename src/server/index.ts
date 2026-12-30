@@ -14,7 +14,10 @@ import {
   type Tile,
 } from "../protocol";
 
-type Env = { WORLD: DurableObjectNamespace<World> };
+type Env = {
+  WORLD: DurableObjectNamespace<World>;
+  WORLD_VERSION?: string;
+};
 type SocketMeta = { id: number; map: string };
 type RateBucket = { start: number; count: number; claims: number; cursors: number; names: number };
 
@@ -58,8 +61,10 @@ export default {
       return new Response("Reload Atlas", { status: 409 });
     }
 
-    // A new land mask gets a separate world so existing coordinates stay intact.
-    const world = env.WORLD.getByName("land-" + MAP);
+    // Keep the original storage name for v1. Each new version gets its own board.
+    const version = env.WORLD_VERSION?.trim() || "v1";
+    const base = "land-" + MAP;
+    const world = env.WORLD.getByName(version === "v1" ? base : `${base}-${version}`);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cookie));
     const session = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     const headers = new Headers(request.headers);
