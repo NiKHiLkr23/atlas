@@ -1,7 +1,7 @@
 import land from "./land.json";
 
 export const MAP = land.version;
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const COLS = land.grid[0].length;
 export const ROWS = land.grid.length;
 const codes = land.grid.join("");
@@ -12,12 +12,17 @@ export const neighbors = (cell: number) => parseInt(codes[cell], 16);
 export const MAX_DELTA = 200;
 export const LOCK_MS = 3000;
 
+// Keep room-wide cursor traffic bounded as concurrent players scale to 100+.
+export const cursorInterval = (online: number) =>
+  online <= 8 ? 120 : Math.min(1000, Math.round(online * 16));
+
 export type Tile = { cell: number; owner: number; version: number; until: number };
-export type Capture = Tile & { previous: number | null };
 export type Cursor = { type: "cursor"; cell: number | null };
 export type Claim = { type: "claim"; cell: number; expected: number; op: string };
+export type CursorItem = [player: number, cell: number | null];
+
 export type Message =
-  | ({
+  | {
       type: "board";
       protocol: number;
       map: string;
@@ -25,17 +30,20 @@ export type Message =
       you: number;
       seq: number;
       now: number;
-    } & ({ from: null; tiles: Tile[]; history: Capture[] } | { from: number; tiles: Capture[] }))
-  | (Cursor & { player: number })
+      online: number;
+      from: number | null;
+      tiles: Tile[];
+    }
+  | { type: "cursors"; items: CursorItem[] }
   | { type: "presence"; online: number }
-  | { type: "change"; tile: Capture; seq: number; now: number }
+  | { type: "changes"; tiles: Tile[]; seq: number; now: number }
   | {
       type: "result";
       op: string;
       status: "accepted" | "conflict" | "locked" | "owned" | "slow" | "invalid";
       seq: number;
-    }
-  | { type: "pong"; now: number };
+      tile?: Tile;
+    };
 
 export function isClaim(value: unknown): value is Claim {
   if (!value || typeof value !== "object") return false;

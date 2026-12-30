@@ -1,75 +1,93 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { cells } from "../protocol";
+import { home, viewURL, type View } from "./camera";
+import { Logo } from "./Logo";
+import { color, player } from "./places";
 import { useWorld, type World } from "./useWorld";
 import { WorldMap } from "./WorldMap";
-import { useReplay } from "./Timeline";
-import { player, color } from "./render";
-import { home, viewURL, type View } from "./camera";
 import "./style.css";
 
 function Connection({ world }: { world: World }) {
-  const live = world.link === "Live";
+  const { hud } = world;
+  const live = hud.link === "Live";
   return (
     <>
       <button
-        className="link"
+        type="button"
+        className="conn-trigger"
         data-live={live}
         popoverTarget="connection"
-        aria-label={world.link + " · Connection details"}
+        aria-label={`${hud.link} — open connection details`}
       >
-        <i />
-        {world.link}
-        <span>{world.latency === undefined ? "" : world.latency + " ms"}</span>
+        <i aria-hidden="true" />
+        <strong>{hud.link}</strong>
+        {hud.latency !== undefined && <span className="mono">{hud.latency} ms</span>}
       </button>
-      <aside id="connection" popover="auto" aria-label="Connection details">
-        <button popoverTarget="connection" popoverTargetAction="hide" aria-label="Close details">
-          ×
-        </button>
-        <h2>Live board</h2>
+
+      <aside id="connection" className="glass-panel conn-popover" popover="auto" aria-label="Connection details">
+        <div className="conn-head">
+          <h2>Connection</h2>
+          <button
+            type="button"
+            className="conn-close"
+            popoverTarget="connection"
+            popoverTargetAction="hide"
+            aria-label="Close details"
+          >
+            ×
+          </button>
+        </div>
         <dl>
-          <dt>Connection</dt>
-          <dd>{world.link}</dd>
+          <dt>Status</dt>
+          <dd>{hud.link}</dd>
           <dt>Round trip</dt>
-          <dd>{world.latency === undefined ? "–" : world.latency + " ms"}</dd>
-          <dt>Latest revision</dt>
-          <dd>{world.board.seq}</dd>
+          <dd className="mono">{hud.latency === undefined ? "–" : `${hud.latency} ms`}</dd>
+          <dt>Board revision</dt>
+          <dd className="mono">#{hud.seq.toLocaleString("en-US")}</dd>
           <dt>Last sync</dt>
-          <dd>{world.sync || "Waiting"}</dd>
+          <dd>{hud.sync || "Waiting"}</dd>
+          <dt>Online guests</dt>
+          <dd className="mono">{live ? hud.online : "–"}</dd>
           <dt>Pending claims</dt>
-          <dd>{world.pending.size}</dd>
+          <dd className="mono">{hud.pendingCount}</dd>
           <dt>Conflicts this visit</dt>
-          <dd>{world.conflicts}</dd>
+          <dd className="mono">{hud.conflicts}</dd>
         </dl>
       </aside>
     </>
   );
 }
 
-function ShareView({ view }: { view: { current: View } }) {
+function ShareView({ view, onAnnounce }: { view: { current: View }; onAnnounce: (msg: string) => void }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
+
   async function copy() {
     const url = viewURL(view.current);
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
+      onAnnounce("Map view link copied");
       clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
       window.prompt("Copy this live map view", url);
     }
   }
+
   return (
     <button
-      className="copy"
+      type="button"
+      className="glass-pill action-btn copy-btn"
       onClick={copy}
       aria-label={copied ? "View copied" : "Copy live map view"}
-      title="Copy a link to this location on the live board"
+      title="Copy a link to this exact location on the live board"
     >
       <svg
-        width="16"
-        height="16"
+        aria-hidden="true"
+        width="15"
+        height="15"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -85,54 +103,84 @@ function ShareView({ view }: { view: { current: View } }) {
           }
         />
       </svg>
-      <span aria-live="polite">{copied ? "Copied" : "Copy view"}</span>
+      <span>{copied ? "Copied" : "Copy view"}</span>
     </button>
   );
 }
 
-function initialTheme() {
+function initialTheme(): boolean {
   try {
-    return localStorage.getItem("atlas-theme") === "dark";
+    const saved = localStorage.getItem("atlas-theme");
+    if (saved === "dark") return true;
+    if (saved === "light") return false;
   } catch {
-    return false;
+    /* ignore */
   }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 function App() {
   const world = useWorld();
-  const frame = useReplay(world.board);
-  const view = useRef(home);
+  const { hud } = world;
+  const view = useRef<View>(home);
   const [dark, setDark] = useState(initialTheme);
-  const mine = [...frame.tiles.values()].filter((tile) => tile.owner === frame.you).length;
+  const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", dark ? "#0c1524" : "#f3f8fe");
+  }, [dark]);
+
+  useEffect(() => {
+    if (hud.link !== "Connecting") setAnnouncement(`Connection status: ${hud.link}`);
+  }, [hud.link]);
+
   function toggleTheme() {
-    setDark(!dark);
-    try {
-      localStorage.setItem("atlas-theme", dark ? "light" : "dark");
-    } catch {
-      /* Storage may be disabled. Keep the choice for this tab. */
-    }
+    setDark((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("atlas-theme", next ? "dark" : "light");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
   }
+
   return (
-    <main data-theme={dark ? "dark" : "light"}>
-      <h1>
-        <img src="/mark.svg" alt="" width="34" height="34" />
-        Atlas
-      </h1>
-      <header>
-        <Connection world={world} />
+    <main className="atlas-stage" data-theme={dark ? "dark" : "light"}>
+      <span className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </span>
+
+      <header className="hud-top-left">
+        <div className="glass-pill brand-pill">
+          <div className="brand">
+            <Logo size={28} />
+            <h1>Atlas</h1>
+          </div>
+          <span className="pill-divider" aria-hidden="true" />
+          <Connection world={world} />
+        </div>
+      </header>
+
+      <div className="hud-top-right">
         <button
-          className="theme"
-          aria-label="Dark map"
+          type="button"
+          className="glass-pill icon-btn"
+          aria-label={dark ? "Switch to light map" : "Switch to dark map"}
           aria-pressed={dark}
           onClick={toggleTheme}
-          title="Switch map theme"
+          title={dark ? "Switch to light map" : "Switch to dark map"}
         >
           <svg
-            width="18"
-            height="18"
+            aria-hidden="true"
+            width="16"
+            height="16"
             viewBox="0 0 24 24"
             stroke="currentColor"
-            strokeWidth="1.7"
+            strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"
@@ -146,23 +194,33 @@ function App() {
             />
           </svg>
         </button>
-        <ShareView view={view} />
-      </header>
-      <WorldMap world={world} frame={frame} dark={dark} viewRef={view} />
-      <div className="bar">
-        <span className="swatch" style={{ background: frame.you ? color(frame.you) : undefined }} />
-        <strong>{frame.you ? player(frame.you) : "Joining…"}</strong>
-        <span>
-          {mine} {mine === 1 ? "tile" : "tiles"}
-        </span>
-        <span className="presence">{world.link === "Live" ? world.online : "–"} online</span>
+        <ShareView view={view} onAnnounce={setAnnouncement} />
       </div>
-      {frame.controls}
-      <footer>
-        {frame.tiles.size.toLocaleString("en-US")} / {cells.length.toLocaleString("en-US")} claimed · Rev{" "}
-        {frame.revision}
-      </footer>
+
+      <WorldMap world={world} dark={dark} viewRef={view} />
+
+      <div className="hud-bottom-left">
+        <div className="glass-pill stats-pill">
+          <span
+            className="swatch"
+            style={{ background: hud.you ? color(hud.you, dark) : undefined }}
+          />
+          <strong className="player-name">{hud.you ? player(hud.you) : "Joining…"}</strong>
+          <span className="stat-muted mono">
+            {hud.mine} {hud.mine === 1 ? "tile" : "tiles"}
+          </span>
+          <span className="pill-divider hide-xs" aria-hidden="true" />
+          <span className="stat-online mono hide-xs">
+            {hud.link === "Live" ? hud.online : "–"} online
+          </span>
+          <span className="pill-divider hide-sm" aria-hidden="true" />
+          <span className="stat-world mono hide-sm">
+            {hud.claimed.toLocaleString("en-US")}/{cells.length.toLocaleString("en-US")} · #{hud.seq}
+          </span>
+        </div>
+      </div>
     </main>
   );
 }
+
 createRoot(document.getElementById("root")!).render(<App />);

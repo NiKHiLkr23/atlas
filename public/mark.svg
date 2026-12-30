@@ -1,5 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
-  <path d="M2 23 18 14 34 23 18 32Z" fill="#244ac3"/>
-  <path d="M2 17.5 18 8.5 34 17.5 18 26.5Z" fill="#7fa5ff" stroke="#fff" stroke-width="1.5"/>
-  <path d="M2 12 18 3 34 12 18 21Z" fill="#345fff" stroke="#fff" stroke-width="1.5"/>
+  <defs>
+    <linearGradient id="atlas-bg" x1="4" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="55%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="atlas-sheen" x1="18" y1="2" x2="18" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="32" height="32" rx="10" fill="url(#atlas-bg)"/>
+  <rect x="2.6" y="2.6" width="30.8" height="30.8" rx="9.4" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.2"/>
+  <path d="M5 10.5C5 6.9 7.9 4 11.5 4h13C28.1 4 31 6.9 31 10.5v2.5c-8.5 3-17.5 3-26 0v-2.5Z" fill="url(#atlas-sheen)"/>
+  <circle cx="18" cy="18" r="10.5" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.1"/>
+  <ellipse cx="18" cy="18" rx="5.2" ry="10.5" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
+  <path d="M7.8 18h20.4" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
+  <rect x="11.2" y="11.2" width="5.8" height="5.8" rx="1.7" fill="#ffffff" fill-opacity="0.46"/>
+  <rect x="19" y="11.2" width="5.8" height="5.8" rx="1.7" fill="#ffffff"/>
+  <rect x="11.2" y="19" width="5.8" height="5.8" rx="1.7" fill="#ffffff" fill-opacity="0.88"/>
+  <rect x="19" y="19" width="5.8" height="5.8" rx="1.7" fill="#93c5fd" fill-opacity="0.65"/>
 </svg>

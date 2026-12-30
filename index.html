@@ -2,14 +2,33 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f5f7fa" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3f8fe" />
     <meta
       name="description"
-      content="A shared world of 3,081 tiles. Pick a spot, claim it, and watch the board change together."
+      content="A shared world of 3,081 land tiles. Pick a spot, claim it, and watch territories shift live."
     />
-    <link rel="icon" href="/mark.svg" />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+    />
     <title>Atlas · One shared world</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("atlas-theme");
+          var dark =
+            saved === "dark" ||
+            (saved === null && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", dark ? "#0c1524" : "#f3f8fe");
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
