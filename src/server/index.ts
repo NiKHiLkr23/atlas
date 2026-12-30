@@ -370,6 +370,15 @@ export class World extends DurableObject<Env> {
       this.send(ws, { ...base, from: null, tiles: this.tilesSnapshot });
     }
 
+    // Announce a returning player's saved name to peers already in the room.
+    const savedName = this.playerNames.get(id);
+    if (savedName && !this.hasOtherSocket(id, ws)) {
+      this.broadcastRaw(
+        JSON.stringify({ type: "player", id, name: savedName } satisfies Message),
+        id,
+      );
+    }
+
     this.schedulePresence();
     return new Response(null, { status: 101, webSocket: client });
   }

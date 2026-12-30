@@ -61,7 +61,7 @@ export function useWorld(): World {
   const [hud, setHud] = useState<HudSnapshot>(() => store.snapshot());
   const transportRef = useRef<(cell: number, expected: number) => void>(() => {});
   const cursorTransportRef = useRef<(cell: number | null) => void>(() => {});
-  const nameTransportRef = useRef<(name: string) => void>(() => {});
+  const nameTransportRef = useRef<(name: string) => boolean>(() => false);
   const retryTriggerRef = useRef<() => void>(() => {});
 
   // Client-side adaptive cursor throttle state (never triggers React renders).
@@ -128,7 +128,7 @@ export function useWorld(): World {
         }
       }
       cursorTransportRef.current = () => {};
-      nameTransportRef.current = () => {};
+      nameTransportRef.current = () => false;
       transportRef.current = () => {};
     }
 
@@ -286,8 +286,12 @@ export function useWorld(): World {
               };
 
               nameTransportRef.current = (name) => {
-                if (ws.readyState === WebSocket.OPEN) {
+                if (ws.readyState !== WebSocket.OPEN) return false;
+                try {
                   ws.send(JSON.stringify({ type: "name", name } satisfies SetName));
+                  return true;
+                } catch {
+                  return false;
                 }
               };
 
@@ -339,10 +343,10 @@ export function useWorld(): World {
                 store.triggerRecoil(entry.cell, "locked");
               }
               if (msg.status !== "accepted") {
-                notify(reasons[msg.status], msg.status === "conflict" || msg.status === "locked" ? "warn" : "info");
-              }
-              if (msg.seq > seq && msg.status === "accepted") {
-                // Capture broadcast may be queued for 20ms micro-batch; no immediate disconnect needed.
+                notify(
+                  reasons[msg.status],
+                  msg.status === "conflict" || msg.status === "locked" ? "warn" : "info",
+                );
               }
               break;
             }
@@ -490,8 +494,11 @@ export function useWorld(): World {
     (raw: string) => {
       const clean = normalizeName(raw);
       if (!clean) return false;
+      if (!nameTransportRef.current(clean)) {
+        store.setNotice("Reconnect to save your display name.", "warn");
+        return false;
+      }
       if (store.you) store.setPlayerName(store.you, clean);
-      nameTransportRef.current(clean);
       return true;
     },
     [store],

@@ -140,19 +140,22 @@ function NameModal({
   const fallback = player(you);
   const [draft, setDraft] = useState(currentName ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
 
+  // Focus and select only once when the dialog mounts so live board updates never interrupt typing.
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        onDismiss();
+        dismissRef.current();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onDismiss]);
+  }, []);
 
   const clean = normalizeName(draft);
 
@@ -352,7 +355,7 @@ function App() {
           dark={dark}
           editing={editingName}
           onSave={(name) => {
-            world.setName(name);
+            if (!world.setName(name)) return;
             setWelcomeDismissed(true);
             setEditingName(false);
             setAnnouncement(`Display name set to ${name}`);
