@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { isClaim, LOCK_MS, type Claim, type Message, type Tile } from "../protocol";
+import { MAP, MAX_DELTA, isClaim, LOCK_MS, type Claim, type Message, type Tile } from "../protocol";
 
 type Env = { WORLD: DurableObjectNamespace<World> };
 
@@ -10,7 +10,7 @@ export default {
 
     const cookie = request.headers.get("Cookie")?.match(/(?:^|; )atlas=([a-f0-9-]{36})(?:;|$)/)?.[1];
     if (url.pathname === "/session" && request.method === "POST") {
-      const headers = new Headers({ "Cache-Control": "no-store" });
+      const headers = new Headers({ "Cache-Control": "no-store", "X-Atlas-Map": MAP });
       if (!cookie) {
         headers.set(
           "Set-Cookie",
@@ -24,7 +24,9 @@ export default {
       return new Response(null, { status: 400 });
     }
 
-    const world = env.WORLD.getByName("board-1");
+    if (url.searchParams.get("map") !== MAP) return new Response("Reload Atlas", { status: 409 });
+    // A new land mask gets a separate world. Existing coordinates stay intact.
+    const world = env.WORLD.getByName("land-" + MAP);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cookie));
     const session = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     const headers = new Headers(request.headers);
@@ -40,20 +42,27 @@ function send(ws: WebSocket, message: Message) {
 
 export class World extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
+  private epoch: string;
   private rates = new Map<number, { start: number; count: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS world_meta (id INTEGER PRIMARY KEY, epoch TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS players (id INTEGER PRIMARY KEY, session TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS tiles (
         cell INTEGER PRIMARY KEY, owner INTEGER NOT NULL, version INTEGER NOT NULL, until INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS captures (
         seq INTEGER PRIMARY KEY, player INTEGER NOT NULL, op TEXT NOT NULL,
-        cell INTEGER NOT NULL, time INTEGER NOT NULL, UNIQUE(player, op)
+        cell INTEGER NOT NULL, previous INTEGER, time INTEGER NOT NULL, UNIQUE(player, op)
       );
     `);
+    const meta = this.sql
+      .exec<{ epoch: string }>("SELECT epoch FROM world_meta WHERE id=1")
+      .toArray()[0];
+    this.epoch = meta?.epoch ?? crypto.randomUUID();
+    if (!meta) this.sql.exec("INSERT INTO world_meta VALUES (1, ?)", this.epoch);
   }
 
   fetch(request: Request) {
@@ -64,14 +73,42 @@ export class World extends DurableObject<Env> {
       .one();
     const { 0: client, 1: ws } = new WebSocketPair();
     this.ctx.acceptWebSocket(ws);
-    ws.serializeAttachment(id);
+    ws.serializeAttachment({ id, map: MAP });
     // No suspension point between registration and the snapshot.
+    const params = new URL(request.url).searchParams;
+    const seq = this.sequence();
+    const since = Number(params.get("since"));
+    let from: number | null = null;
+    let tiles: Tile[] | undefined;
+    if (
+      params.get("epoch") === this.epoch &&
+      params.has("since") &&
+      Number.isSafeInteger(since) &&
+      since >= 0 &&
+      since <= seq &&
+      seq - since <= MAX_DELTA
+    ) {
+      const events = this.sql
+        .exec<Tile>(
+          "SELECT cell, player AS owner, seq AS version, time + ? AS until FROM captures WHERE seq > ? ORDER BY seq",
+          LOCK_MS,
+          since,
+        )
+        .toArray();
+      if (events.length === seq - since) {
+        from = since;
+        tiles = events;
+      }
+    }
     send(ws, {
       type: "board",
+      map: MAP,
+      epoch: this.epoch,
+      from,
       you: id,
       now: Date.now(),
-      seq: this.sequence(),
-      tiles: this.sql.exec<Tile>("SELECT * FROM tiles").toArray(),
+      seq,
+      tiles: tiles ?? this.sql.exec<Tile>("SELECT * FROM tiles").toArray(),
     });
     this.presence();
     return new Response(null, { status: 101, webSocket: client });
@@ -84,13 +121,18 @@ export class World extends DurableObject<Env> {
   private broadcast(message: Message, sockets = this.ctx.getWebSockets()) {
     const data = JSON.stringify(message);
     for (const ws of sockets) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(data);
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      try {
+        ws.send(data);
+      } catch {
+        ws.close(1011, "Resync");
+      }
     }
   }
 
   private presence() {
     const sockets = this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN);
-    const active = new Set(sockets.map((ws) => ws.deserializeAttachment()));
+    const active = new Set(sockets.map((ws) => ws.deserializeAttachment()?.id).filter(Boolean));
     for (const id of this.rates.keys()) if (!active.has(id)) this.rates.delete(id);
     const online = active.size;
     this.broadcast({ type: "presence", online }, sockets);
@@ -108,7 +150,9 @@ export class World extends DurableObject<Env> {
 
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (typeof raw !== "string" || raw.length > 512) return ws.close(1009);
-    const player = ws.deserializeAttachment() as number;
+    const guest = ws.deserializeAttachment();
+    if (guest?.map !== MAP) return ws.close(1012, "Reload Atlas");
+    const player: number = guest.id;
     const now = Date.now();
     let rate = this.rates.get(player);
     if (!rate || now - rate.start >= 1000) {
@@ -123,7 +167,11 @@ export class World extends DurableObject<Env> {
     } catch {
       return ws.close(1007);
     }
-    if (!isClaim(claim)) return ws.close(1008, "Invalid capture");
+    if (!isClaim(claim)) {
+      const op = (claim as Partial<Claim> | null)?.op;
+      if (typeof op !== "string" || op.length > 64) return ws.close(1008, "Invalid capture");
+      return send(ws, { type: "result", op, status: "invalid", seq: this.sequence() });
+    }
     if (rate.count > 15) {
       return send(ws, { type: "result", op: claim.op, status: "slow", seq: this.sequence() });
     }
@@ -139,9 +187,13 @@ export class World extends DurableObject<Env> {
       tile,
     });
     const prior = this.sql
-      .exec<{ seq: number }>("SELECT seq FROM captures WHERE player = ? AND op = ?", player, op)
+      .exec<{ seq: number; cell: number }>(
+        "SELECT seq,cell FROM captures WHERE player = ? AND op = ?",
+        player,
+        op,
+      )
       .toArray()[0];
-    if (prior) return reply("accepted", prior.seq);
+    if (prior) return reply(prior.cell === cell ? "accepted" : "invalid", prior.seq);
 
     const current = this.sql.exec<Tile>("SELECT * FROM tiles WHERE cell = ?", cell).toArray()[0];
     const version = current?.version ?? 0;
@@ -152,10 +204,11 @@ export class World extends DurableObject<Env> {
     // The last event that changed a tile also serves as its version.
     const { seq } = this.sql
       .exec<{ seq: number }>(
-        "INSERT INTO captures(player, op, cell, time) VALUES (?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO captures(player, op, cell, previous, time) VALUES (?, ?, ?, ?, ?) RETURNING seq",
         player,
         op,
         cell,
+        current?.owner ?? null,
         now,
       )
       .one();

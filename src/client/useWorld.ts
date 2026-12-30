@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { Claim, Message, Tile } from "../protocol";
+import { MAP, type Claim, type Message, type Tile } from "../protocol";
 
 const reasons = {
+  invalid: "Choose a land tile on the current map.",
   conflict: "Another player got there first.",
   locked: "That tile is still protected.",
   owned: "You already own this tile.",
@@ -9,16 +10,16 @@ const reasons = {
 };
 
 type Board = { tiles: Map<number, Tile>; seq: number; you: number };
-type Link = "Connecting" | "Live" | "Reconnecting";
+type Link = "Connecting" | "Live" | "Reconnecting" | "Update available";
 
 async function session() {
   const open = async () => {
-    const res = await fetch("/session", { method: "POST" });
+    const res = await fetch("/session", { method: "POST", signal: AbortSignal.timeout(9000) });
     if (!res.ok) throw new Error("Unable to start a session");
+    return res.headers.get("X-Atlas-Map");
   };
   // Two tabs opened together must first agree on the guest cookie.
-  if (navigator.locks) await navigator.locks.request("atlas-session", open);
-  else await open();
+  return navigator.locks ? navigator.locks.request("atlas-session", open) : open();
 }
 
 export function useWorld() {
@@ -38,6 +39,7 @@ export function useWorld() {
     let reconnect: number, heartbeat: number, timeout: number, dismiss: number;
     let wait = 400;
     let seq = 0;
+    let epoch = "";
     const claims = new Map<string, { cell: number; timer: number }>();
     const updatePending = () => setPending(new Set([...claims.values()].map((c) => c.cell)));
     function notify(text: string) {
@@ -68,10 +70,19 @@ export function useWorld() {
     async function connect() {
       const generation = ++attempt;
       try {
-        await session();
+        const version = await session();
         if (stopped || generation !== attempt) return;
+        if (version !== MAP) {
+          setLink("Update available");
+          return;
+        }
         const url = new URL("/live", location.href);
         url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        url.searchParams.set("map", MAP);
+        if (epoch) {
+          url.searchParams.set("epoch", epoch);
+          url.searchParams.set("since", String(seq));
+        }
         const ws = new WebSocket(url);
         socket = ws;
         timeout = window.setTimeout(retry, 10000);
@@ -89,12 +100,37 @@ export function useWorld() {
           if (ws !== socket) return;
           const msg: Message = JSON.parse(event.data);
           switch (msg.type) {
-            case "board":
+            case "board": {
               clearTimeout(timeout);
+              if (msg.map !== MAP) {
+                reset();
+                setLink("Update available");
+                return;
+              }
+              const delta = msg.from !== null;
+              if (
+                delta &&
+                (msg.from !== seq ||
+                  epoch !== msg.epoch ||
+                  msg.seq !== seq + msg.tiles.length ||
+                  msg.tiles.some((t, i) => t.version !== seq + i + 1))
+              ) {
+                epoch = "";
+                return retry();
+              }
+              if (epoch && delta && msg.tiles.length)
+                notify(
+                  `Reconnected · ${msg.tiles.length} ${msg.tiles.length === 1 ? "change" : "changes"} recovered`,
+                );
+              epoch = msg.epoch;
               wait = 400;
               offset.current = msg.now - Date.now();
               seq = msg.seq;
-              setBoard({ tiles: new Map(msg.tiles.map((t) => [t.cell, t])), you: msg.you, seq });
+              setBoard((prev) => {
+                const tiles = delta ? new Map(prev.tiles) : new Map<number, Tile>();
+                for (const tile of msg.tiles) tiles.set(tile.cell, tile);
+                return { tiles, you: msg.you, seq: msg.seq };
+              });
               setLink("Live");
               transport.current = (cell, expected) => {
                 if (
@@ -110,9 +146,10 @@ export function useWorld() {
               ping();
               heartbeat = window.setInterval(ping, 20000);
               break;
+            }
             case "change":
               if (msg.seq <= seq) return;
-              if (msg.seq !== seq + 1) return retry();
+              if (!epoch || msg.seq !== seq + 1) return retry();
               seq = msg.seq;
               setBoard((prev) => ({
                 ...prev,

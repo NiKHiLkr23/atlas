@@ -7,9 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "vite build && wrangler dev",
+    "map": "node scripts/map.mjs",
+    "dev": "npm run map && vite build && wrangler dev",
     "check": "tsc && tsc -p tsconfig.worker.json",
-    "build": "npm run check && vite build",
+    "build": "npm run map && npm run check && vite build",
     "test": "node --test tests/*.test.mjs",
     "deploy": "npm run build && wrangler deploy"
   },
@@ -23,8 +24,12 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "d3-geo": "^3.1.2",
+    "d3-geo-projection": "^4.0.1",
+    "topojson-client": "^3.1.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
+    "world-atlas": "^2.0.2",
     "wrangler": "^4.177.0"
   }
 }

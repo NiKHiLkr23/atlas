@@ -1,16 +1,35 @@
-export const SIDE = 20;
+import land from "./land.json";
+
+export const MAP = land.version;
+export const COLS = land.grid[0].length;
+export const ROWS = land.grid.length;
+const codes = land.grid.join("");
+export const cells = Array.from(codes, (_, i) => i).filter((i) => codes[i] !== ".");
+export const isLand = (cell: number) =>
+  Number.isInteger(cell) && cell >= 0 && cell < codes.length && codes[cell] !== ".";
+export const neighbors = (cell: number) => parseInt(codes[cell], 16);
+export const MAX_DELTA = 200;
 export const LOCK_MS = 3000;
 
 export type Tile = { cell: number; owner: number; version: number; until: number };
 export type Claim = { type: "claim"; cell: number; expected: number; op: string };
 export type Message =
-  | { type: "board"; you: number; tiles: Tile[]; seq: number; now: number }
+  | {
+      type: "board";
+      map: string;
+      epoch: string;
+      from: number | null;
+      you: number;
+      tiles: Tile[];
+      seq: number;
+      now: number;
+    }
   | { type: "presence"; online: number }
   | { type: "change"; tile: Tile; seq: number; now: number }
   | {
       type: "result";
       op: string;
-      status: "accepted" | "conflict" | "locked" | "owned" | "slow";
+      status: "accepted" | "conflict" | "locked" | "owned" | "slow" | "invalid";
       seq: number;
     }
   | { type: "pong"; now: number };
@@ -20,9 +39,7 @@ export function isClaim(value: unknown): value is Claim {
   const { type, cell, expected, op } = value as Claim;
   return (
     type === "claim" &&
-    Number.isInteger(cell) &&
-    cell >= 0 &&
-    cell < SIDE * SIDE &&
+    isLand(cell) &&
     Number.isSafeInteger(expected) &&
     expected >= 0 &&
     typeof op === "string" &&

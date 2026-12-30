@@ -2,9 +2,11 @@
 
 [Play Atlas](https://atlas.nikhilkr23.workers.dev/)
 
-Atlas is a shared board of 400 tiles. Pick a spot to claim it in your color. After three seconds anyone can take it back. A white dot marks your tiles.
+Atlas is a shared world of 3,081 land tiles. Pick a square to claim it in your color. A white dot marks your tiles. Each claim lasts at least three seconds, then anyone can take it back.
 
-Copy the board link to play with someone else. Tabs in the same browser profile share a player. To play against yourself, open the link in a private window. You can also move with the arrow keys and claim with Enter or Space.
+Drag to pan, scroll or pinch to zoom, or jump to a city. On a phone, tap the world to zoom in before picking a tile. With the map focused, use the arrow keys to move, Enter or Space to claim, + and − to zoom and Home to fit the world.
+
+**Copy view** shares your current location and zoom. Tabs in the same browser profile share one guest. Open a private window to play as a second guest.
 
 ## Run locally
 
@@ -15,31 +17,22 @@ npm ci
 npm run dev
 ```
 
-Open the local address printed by Wrangler. The client builds before the local Worker starts. After changing the client, run `npm run build` again. Wrangler stores the local board under `.wrangler/`. Local play needs no Cloudflare account.
+Open the address printed by Wrangler. Run `npm run build` after client changes. Local play stores the board under `.wrangler/` and needs no Cloudflare account.
 
-## How a move travels
+## Test
 
-The React client sends a cell, its last observed version and a unique operation ID over a native WebSocket. The Worker validates the origin and derives a guest identity from an HTTP-only cookie. One SQLite-backed Durable Object coordinates the board.
-
-The object checks the current tile and commits the event and ownership together. The event sequence becomes the new version of that cell. Two claims against the same version have a single winner. An unrelated capture elsewhere never invalidates the version. Retrying an accepted operation returns its original result. Claiming your own tile cannot extend its protection.
-
-The server broadcasts confirmed changes. The client shows pending input separately and asks for a fresh board on reconnect or a sequence gap. A full snapshot is small at this size. Disconnected clicks are never queued. The server stores protection deadlines so reconnecting cannot restart the countdown.
-
-Presence counts distinct guests across open sockets. Socket attachments preserve identity across hibernation. Ownership persists even after the last player leaves.
-
-## Check the board
+Keep the local Worker running on port 8787. The tests make real moves, so use a local world with free tiles and no other players.
 
 ```sh
-npm run check
 npm run build
 npx playwright install chromium
 npm test
 ```
 
-Keep the local server running on port 8787 during the browser test. Set `ATLAS_ORIGIN` for a different isolated test address, or `CHROME_CHANNEL=chrome` to use installed Chrome. The test makes real moves. It needs three free tiles and no concurrent outside players.
+Set `ATLAS_ORIGIN` for another localhost port or `CHROME_CHANNEL=chrome` to use installed Chrome.
 
-## Hosting
+## Deploy
 
-`npm run deploy` builds and deploys the Worker and static assets with Wrangler. Choose a unique Worker name in `wrangler.jsonc` for your own deployment. The board runs at the Worker’s public `workers.dev` address. Version preview URLs are disabled.
+Set a unique Worker name in `wrangler.jsonc` and run `npm run deploy` with Wrangler signed in to Cloudflare. The Worker serves the client and connects players over WebSockets to a SQLite-backed Durable Object.
 
-One object gives the board a single order of moves. It also concentrates traffic in one location. The current design keeps the capture history and guest records, and limits bursts per connected guest in memory. A long-running public board will need storage retention and additional abuse controls.
+The map uses [Natural Earth land data](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) via [world-atlas](https://github.com/topojson/world-atlas). Run `npm run map` to regenerate it. Changing the land mask starts a separate world.
