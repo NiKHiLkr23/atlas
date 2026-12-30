@@ -2,16 +2,9 @@
 
 Atlas is a multiplayer game played on a world map. Everyone shares the same 3,081 land tiles.
 
-**[Play Atlas](https://atlas.nikhilkr23.workers.dev/)** · [See it in action](#see-it-in-action) · [Full demo (21s)](./docs/atlas.mp4?raw=1)
+**[Play Atlas](https://atlas.nikhilkr23.workers.dev/)**
 
-[![Six players claiming territory on the Atlas world map](./docs/world.png)](https://atlas.nikhilkr23.workers.dev/)
-
-<details>
-<summary>See the map in dark mode</summary>
-
-![A closer look at India and neighboring territories in dark mode](./docs/dark-mode.png)
-
-</details>
+https://github.com/user-attachments/assets/c6aa9d2b-c340-47dd-8a9c-0e27534678e2
 
 ## How to play
 
@@ -21,12 +14,6 @@ Atlas is a multiplayer game played on a world map. Everyone shares the same 3,08
 - Use **Copy view** to bring a friend to the same spot on the map.
 
 Want to try it by yourself? Open the link in a private window as well. Regular tabs share the same player, so the private window lets you play as someone else.
-
-## See it in action
-
-Watch the blue tiles around Bengaluru. As soon as the white bars run out, Mira can take them.
-
-![Blue tiles join together around Bengaluru, then Mira claims some of them in orange](./docs/bengaluru.gif)
 
 ## How it works
 
