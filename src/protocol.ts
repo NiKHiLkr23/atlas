@@ -1,6 +1,7 @@
 import land from "./land.json";
 
 export const MAP = land.version;
+export const PROTOCOL = 2;
 export const COLS = land.grid[0].length;
 export const ROWS = land.grid.length;
 const codes = land.grid.join("");
@@ -12,20 +13,22 @@ export const MAX_DELTA = 200;
 export const LOCK_MS = 3000;
 
 export type Tile = { cell: number; owner: number; version: number; until: number };
+export type Capture = Tile & { previous: number | null };
+export type Cursor = { type: "cursor"; cell: number | null };
 export type Claim = { type: "claim"; cell: number; expected: number; op: string };
 export type Message =
-  | {
+  | ({
       type: "board";
+      protocol: number;
       map: string;
       epoch: string;
-      from: number | null;
       you: number;
-      tiles: Tile[];
       seq: number;
       now: number;
-    }
+    } & ({ from: null; tiles: Tile[]; history: Capture[] } | { from: number; tiles: Capture[] }))
+  | (Cursor & { player: number })
   | { type: "presence"; online: number }
-  | { type: "change"; tile: Tile; seq: number; now: number }
+  | { type: "change"; tile: Capture; seq: number; now: number }
   | {
       type: "result";
       op: string;

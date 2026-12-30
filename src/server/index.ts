@@ -1,5 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
-import { MAP, MAX_DELTA, isClaim, LOCK_MS, type Claim, type Message, type Tile } from "../protocol";
+import {
+  MAP,
+  PROTOCOL,
+  MAX_DELTA,
+  isLand,
+  type Capture,
+  isClaim,
+  LOCK_MS,
+  type Claim,
+  type Message,
+  type Tile,
+} from "../protocol";
 
 type Env = { WORLD: DurableObjectNamespace<World> };
 
@@ -43,7 +54,7 @@ function send(ws: WebSocket, message: Message) {
 export class World extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
   private epoch: string;
-  private rates = new Map<number, { start: number; count: number }>();
+  private rates = new Map<number, { start: number; count: number; claims: number; cursors: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -78,38 +89,42 @@ export class World extends DurableObject<Env> {
     const params = new URL(request.url).searchParams;
     const seq = this.sequence();
     const since = Number(params.get("since"));
-    let from: number | null = null;
-    let tiles: Tile[] | undefined;
-    if (
+    const resume =
       params.get("epoch") === this.epoch &&
       params.has("since") &&
       Number.isSafeInteger(since) &&
       since >= 0 &&
       since <= seq &&
-      seq - since <= MAX_DELTA
-    ) {
-      const events = this.sql
-        .exec<Tile>(
-          "SELECT cell, player AS owner, seq AS version, time + ? AS until FROM captures WHERE seq > ? ORDER BY seq",
-          LOCK_MS,
-          since,
-        )
-        .toArray();
-      if (events.length === seq - since) {
-        from = since;
-        tiles = events;
-      }
-    }
-    send(ws, {
+      seq - since <= MAX_DELTA;
+    const board = {
       type: "board",
+      protocol: PROTOCOL,
       map: MAP,
       epoch: this.epoch,
-      from,
       you: id,
       now: Date.now(),
       seq,
-      tiles: tiles ?? this.sql.exec<Tile>("SELECT * FROM tiles").toArray(),
-    });
+    } as const;
+    const recent = (after: number) =>
+      this.sql
+        .exec<Capture>(
+          "SELECT cell, player AS owner, previous, seq AS version, time + ? AS until FROM captures WHERE seq > ? ORDER BY seq LIMIT ?",
+          LOCK_MS,
+          after,
+          MAX_DELTA,
+        )
+        .toArray();
+    const changes = resume ? recent(since) : null;
+    if (changes && changes.length === seq - since) {
+      send(ws, { ...board, from: since, tiles: changes });
+    } else {
+      send(ws, {
+        ...board,
+        from: null,
+        tiles: this.sql.exec<Tile>("SELECT * FROM tiles").toArray(),
+        history: recent(Math.max(0, seq - MAX_DELTA)),
+      });
+    }
     this.presence();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -156,7 +171,7 @@ export class World extends DurableObject<Env> {
     const now = Date.now();
     let rate = this.rates.get(player);
     if (!rate || now - rate.start >= 1000) {
-      rate = { start: now, count: 0 };
+      rate = { start: now, count: 0, claims: 0, cursors: 0 };
       this.rates.set(player, rate);
     }
     if (++rate.count > 40) return ws.close(1008, "Too many messages");
@@ -167,12 +182,23 @@ export class World extends DurableObject<Env> {
     } catch {
       return ws.close(1007);
     }
+    // Cursor traffic is ephemeral and never consumes a capture slot.
+    if (claim && typeof claim === "object" && "type" in claim && claim.type === "cursor") {
+      const cell = "cell" in claim ? claim.cell : undefined;
+      if (++rate.cursors <= 10 && (cell === null || (typeof cell === "number" && isLand(cell)))) {
+        const peers = this.ctx
+          .getWebSockets()
+          .filter((other) => other.deserializeAttachment()?.id !== player);
+        if (peers.length) this.broadcast({ type: "cursor", player, cell }, peers);
+      }
+      return;
+    }
     if (!isClaim(claim)) {
       const op = (claim as Partial<Claim> | null)?.op;
       if (typeof op !== "string" || op.length > 64) return ws.close(1008, "Invalid capture");
       return send(ws, { type: "result", op, status: "invalid", seq: this.sequence() });
     }
-    if (rate.count > 15) {
+    if (++rate.claims > 15) {
       return send(ws, { type: "result", op: claim.op, status: "slow", seq: this.sequence() });
     }
     const { result, tile } = this.ctx.storage.transactionSync(() => this.capture(player, claim, now));
@@ -182,7 +208,7 @@ export class World extends DurableObject<Env> {
 
   private capture(player: number, { cell, expected, op }: Claim, now: number) {
     type Result = Extract<Message, { type: "result" }>;
-    const reply = (status: Result["status"], seq: number, tile?: Tile) => ({
+    const reply = (status: Result["status"], seq: number, tile?: Capture) => ({
       result: { type: "result", op, status, seq } satisfies Result,
       tile,
     });
@@ -201,6 +227,7 @@ export class World extends DurableObject<Env> {
     if (current?.owner === player) return reply("owned", version);
     if (current && current.until > now) return reply("locked", version);
 
+    const previous = current?.owner ?? null;
     // The last event that changed a tile also serves as its version.
     const { seq } = this.sql
       .exec<{ seq: number }>(
@@ -208,7 +235,7 @@ export class World extends DurableObject<Env> {
         player,
         op,
         cell,
-        current?.owner ?? null,
+        previous,
         now,
       )
       .one();
@@ -220,6 +247,12 @@ export class World extends DurableObject<Env> {
       seq,
       until,
     );
-    return reply("accepted", seq, { cell, owner: player, version: seq, until });
+    return reply("accepted", seq, {
+      cell,
+      owner: player,
+      version: seq,
+      until,
+      previous,
+    });
   }
 }

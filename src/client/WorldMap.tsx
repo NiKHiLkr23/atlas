@@ -21,28 +21,50 @@ import {
 } from "./camera";
 import { draw, player, tileName } from "./render";
 import { cities } from "./places.json";
-import type { useWorld } from "./useWorld";
+import type { World } from "./useWorld";
+import type { useReplay } from "./Timeline";
+import { Cursors } from "./Cursors";
 
-type World = ReturnType<typeof useWorld>;
+const destinations = [...cities].sort((a, b) => a.name.localeCompare(b.name));
 const between = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-export function WorldMap({ world, onView }: { world: World; onView: (v: View) => void }) {
+export function WorldMap({
+  world,
+  frame,
+  dark,
+  viewRef,
+}: {
+  world: World;
+  frame: ReturnType<typeof useReplay>;
+  dark: boolean;
+  viewRef: { current: View };
+}) {
+  const { tiles, you, replay, event } = frame;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState(readView);
   const [highlight, highlightCell] = useState<number | null>(null);
   const [keyboard, setKeyboard] = useState(false);
   const points = useRef(new Map<number, Point>());
-  const tap = useRef<Point | null>(null);
+  const tap = useRef<(Point & { cell: number | null }) | null>(null);
   const lastWaterTap = useRef<{ point: Point; time: number } | null>(null);
   const live = world.link === "Live";
-  const selected = highlight === null ? null : world.tiles.get(highlight);
+  const selected = highlight === null ? null : tiles.get(highlight);
+  const focus = highlight ?? event?.cell ?? null;
+  const canClaim = live && !replay;
+  useLayoutEffect(() => {
+    // A press started during replay or offline cannot become a live claim on release.
+    tap.current = null;
+    lastWaterTap.current = null;
+    highlightCell(null);
+  }, [replay, live]);
   const currentView = size.width ? constrain(view, size) : home;
   const { x, y, zoom } = currentView;
   const smallTargets = fit(size) * zoom < 12;
   const [, tick] = useState(0);
-  const seconds = selected ? Math.max(0, Math.ceil((selected.until - world.now()) / 1000)) : 0;
+  const seconds =
+    selected && !replay ? Math.max(0, Math.ceil((selected.until - world.now()) / 1000)) : 0;
   useEffect(() => {
     if (!seconds || !selected) return;
     const delay = selected.until - world.now() - (seconds - 1) * 1000;
@@ -67,12 +89,10 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
     };
   }, []);
   useEffect(() => {
-    onView({ x, y, zoom });
-  }, [x, y, zoom, onView]);
-  useEffect(() => {
     const el = canvas.current!;
     function wheel(e: WheelEvent) {
       e.preventDefault();
+      tap.current = null;
       const pos = { x: e.offsetX, y: e.offsetY };
       const ratio = Math.exp(
         -Math.sign(e.deltaY) *
@@ -87,14 +107,25 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
 
   useLayoutEffect(() => {
     if (!size.width) return;
+    const camera = { x, y, zoom };
+    viewRef.current = camera;
     let timer: number;
     function paint() {
-      const locked = draw(canvas.current!, size, { x, y, zoom }, { ...world, highlight, keyboard });
+      const locked = draw(canvas.current!, size, camera, {
+        tiles,
+        you,
+        pending: world.pending,
+        now: world.now,
+        highlight: focus,
+        keyboard,
+        replay,
+        dark,
+      });
       if (locked) timer = window.setTimeout(paint, 60);
     }
     paint();
     return () => clearTimeout(timer);
-  }, [size, x, y, zoom, highlight, keyboard, world, live]);
+  }, [size, x, y, zoom, focus, keyboard, tiles, you, world.pending, world.now, replay, dark, viewRef]);
 
   function zoomAt(ratio: number, pos = { x: size.width / 2, y: size.height / 2 }) {
     highlightCell(null);
@@ -106,9 +137,9 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
     highlightCell(cell);
   }
   function claim(cell: number) {
-    if (!live) return;
-    const tile = world.tiles.get(cell);
-    if (tile && (tile.owner === world.you || tile.until > world.now())) return;
+    if (!canClaim) return;
+    const tile = tiles.get(cell);
+    if (tile && (tile.owner === you || tile.until > world.now())) return;
     world.claim(cell);
   }
   function pointer(e: Pointer) {
@@ -121,8 +152,8 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = pointer(e);
     points.current.set(e.pointerId, p);
-    tap.current = points.current.size === 1 ? p : null;
-    highlightCell(points.current.size === 1 ? hit(p, currentView, size) : null);
+    tap.current = points.current.size === 1 ? { ...p, cell: hit(p, currentView, size) } : null;
+    highlightCell(tap.current?.cell ?? null);
   }
   function move(e: Pointer<HTMLCanvasElement>) {
     const p = pointer(e),
@@ -160,6 +191,7 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
       highlightCell(null);
       return;
     }
+    if (cell !== start.cell) return;
     if (cell !== null) {
       lastWaterTap.current = null;
       claim(cell);
@@ -180,9 +212,10 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
     }
   }
   function keys(e: KeyboardEvent<HTMLCanvasElement>) {
-    const id = highlight ?? nearest();
+    const id = focus ?? nearest();
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
+      if (e.repeat) return;
       claim(id);
       highlightCell(id);
       return;
@@ -235,19 +268,20 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
     const c = center(id);
     return { x: left + c.x * unit, y: top + c.y * unit };
   }
-  const help =
-    highlight === null
-      ? smallTargets && matchMedia("(pointer: coarse)").matches
+  function hint() {
+    if (replay && highlight === null) return frame.description;
+    if (!live && !replay) return "Waiting for the world to sync…";
+    if (!replay && world.notice) return world.notice;
+    if (highlight === null)
+      return smallTargets && matchMedia("(pointer: coarse)").matches
         ? "Tap to zoom in, or jump to a city."
-        : "Tap land to claim it. Each tile is protected for 3 seconds."
-      : tileName(highlight) +
-        " · " +
-        (world.pending.has(highlight)
-          ? "Claiming…"
-          : selected
-            ? (selected.owner === world.you ? "Your tile" : player(selected.owner)) +
-              (seconds ? " · Protected " + seconds + "s" : "")
-            : "Available");
+        : "Claim land with a tap. Each tile stays protected for 3 seconds.";
+    const label = tileName(highlight) + " · ";
+    if (!replay && world.pending.has(highlight)) return label + "Claiming…";
+    if (!selected) return label + (replay ? "Unclaimed" : "Available");
+    const owner = selected.owner === you ? "Your tile" : player(selected.owner);
+    return label + owner + (seconds ? " · Protected " + seconds + "s" : "");
+  }
   return (
     <>
       <div className="places">
@@ -266,13 +300,11 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
           <option value="" disabled>
             Jump to city
           </option>
-          {[...cities]
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((city) => (
-              <option key={city.cell} value={city.cell}>
-                {city.name}
-              </option>
-            ))}
+          {destinations.map((city) => (
+            <option key={city.cell} value={city.cell}>
+              {city.name}
+            </option>
+          ))}
         </select>
         <svg
           aria-hidden="true"
@@ -285,36 +317,44 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
           <path d="m5 8 5 5 5-5" />
         </svg>
       </div>
-      <canvas
-        ref={canvas}
-        role="application"
-        tabIndex={0}
-        aria-label="Atlas world. Arrow keys select land, Enter claims it, plus and minus zoom, Home fits the world."
-        aria-describedby="hint"
-        data-zoom={zoom.toFixed(3)}
-        data-selected={highlight}
-        data-owner={selected?.owner}
-        style={{ cursor: highlight !== null ? "crosshair" : zoom > 1 ? "grab" : "default" }}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={cancel}
-        onLostPointerCapture={cancel}
-        onPointerLeave={(e) => {
-          if (!keyboard && e.pointerType === "mouse") highlightCell(null);
-        }}
-        onFocus={(e) => {
-          if (e.target.matches(":focus-visible")) {
-            setKeyboard(true);
-            highlightCell(nearest());
+      <div className="map">
+        <canvas
+          ref={canvas}
+          role="application"
+          tabIndex={0}
+          aria-label={
+            replay
+              ? "Replay. Explore land with arrow keys. Go live to claim tiles."
+              : "Atlas world. Arrow keys select land, Enter claims it, plus and minus zoom, Home fits the world."
           }
-        }}
-        onBlur={() => {
-          setKeyboard(false);
-          highlightCell(null);
-        }}
-        onKeyDown={keys}
-      />
+          aria-describedby="hint"
+          style={{
+            cursor: highlight !== null && canClaim ? "crosshair" : zoom > 1 ? "grab" : "default",
+          }}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={cancel}
+          onLostPointerCapture={cancel}
+          onPointerLeave={(e) => {
+            if (!keyboard && e.pointerType === "mouse") highlightCell(null);
+          }}
+          onFocus={(e) => {
+            if (e.target.matches(":focus-visible")) {
+              setKeyboard(true);
+              highlightCell(nearest());
+            }
+          }}
+          onBlur={() => {
+            setKeyboard(false);
+            highlightCell(null);
+          }}
+          onKeyDown={keys}
+        />
+        {canClaim && world.online > 1 && (
+          <Cursors world={world} highlight={highlight} size={size} view={currentView} />
+        )}
+      </div>
       <div className="zoom">
         <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => zoomAt(1 / 1.5)}>
           −
@@ -343,13 +383,12 @@ export function WorldMap({ world, onView }: { world: World; onView: (v: View) =>
           +
         </button>
       </div>
-      <div id="hint" role="status">
+      <div id="hint" role="status" aria-live={replay ? "off" : "polite"}>
+        {replay && <strong>Replay · </strong>}
         {world.link === "Update available" ? (
           <button onClick={() => location.reload()}>Reload to see the new map</button>
-        ) : !live ? (
-          "Waiting for the world to sync…"
         ) : (
-          world.notice || help
+          hint()
         )}
       </div>
     </>

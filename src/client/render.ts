@@ -1,4 +1,4 @@
-import { cells, LOCK_MS, COLS, ROWS, type Tile } from "../protocol";
+import { cells, LOCK_MS, COLS, ROWS, neighbors, type Tile } from "../protocol";
 import { viewport, type View, type Size } from "./camera";
 import { cities, parallels, meridians } from "./places.json";
 
@@ -10,22 +10,25 @@ export const color = (id: number) =>
 export const tileName = (id: number) => cities.find((p) => p.cell === id)?.name ?? `Tile ${id}`;
 
 type Frame = {
-  tiles: Map<number, Tile>;
+  tiles: ReadonlyMap<number, Pick<Tile, "owner" | "until">>;
   you: number;
-  pending: Set<number>;
+  pending: ReadonlySet<number>;
   now: () => number;
   highlight: number | null;
   keyboard: boolean;
+  replay: boolean;
+  dark: boolean;
 };
 
-function water(ctx: CanvasRenderingContext2D, size: Size, view: View) {
+function water(ctx: CanvasRenderingContext2D, size: Size, view: View, dark: boolean) {
   const { unit, left, top } = viewport(view, size);
   ctx.save();
+  const line = dark ? "#253953" : "#dfe8f2";
   const fade = ctx.createLinearGradient(0, top, 0, top + (ROWS + 2) * unit);
-  fade.addColorStop(0, "#dfe8f200");
-  fade.addColorStop(0.2, "#dfe8f2");
-  fade.addColorStop(0.8, "#dfe8f2");
-  fade.addColorStop(1, "#dfe8f200");
+  fade.addColorStop(0, line + "00");
+  fade.addColorStop(0.2, line);
+  fade.addColorStop(0.8, line);
+  fade.addColorStop(1, line + "00");
   ctx.beginPath();
   for (const y of parallels) {
     ctx.moveTo(0, top + y * unit);
@@ -40,7 +43,7 @@ function water(ctx: CanvasRenderingContext2D, size: Size, view: View) {
   ctx.stroke();
   ctx.restore();
   if (unit < 6 || unit > 22) return;
-  ctx.fillStyle = "#899eb7";
+  ctx.fillStyle = dark ? "#91abc9" : "#647e9c";
   ctx.textAlign = "center";
   ctx.font = "500 10px -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.letterSpacing = "1.6px";
@@ -68,20 +71,24 @@ const coasts = new WeakMap<HTMLCanvasElement, Coast>();
 export function draw(canvas: HTMLCanvasElement, size: Size, view: View, frame: Frame) {
   const ctx = canvas.getContext("2d")!;
   const dpr = Math.min(window.devicePixelRatio, 3);
-  const w = Math.round(size.width * dpr),
-    h = Math.round(size.height * dpr);
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
+  const width = Math.round(size.width * dpr),
+    height = Math.round(size.height * dpr);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, size.width, size.height);
-  water(ctx, size, view);
+  const { tiles, you, keyboard, highlight, replay, dark } = frame;
+  const pending = replay ? null : frame.pending;
+  water(ctx, size, view, dark);
   const { left, top, unit: u } = viewport(view, size);
   const gap = Math.min(3, u * 0.16),
     side = u - gap,
     radius = side * 0.21;
-  const { tiles, you, pending, keyboard, highlight } = frame;
+  const motion = !replay && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Overlap by one device pixel to avoid seams at fractional zoom levels.
+  const join = gap / 2 + 0.5 / dpr;
   const now = frame.now();
   let lockVisible = false;
   const pos = (id: number) => [
@@ -113,39 +120,77 @@ export function draw(canvas: HTMLCanvasElement, size: Size, view: View, frame: F
   const { base, visible } = coast;
   ctx.save();
   ctx.translate(0, Math.min(1.6, u * 0.1));
-  ctx.fillStyle = "#a2b5cc";
+  ctx.fillStyle = dark ? "#22354f" : "#a2b5cc";
   ctx.fill(base);
   ctx.restore();
-  ctx.fillStyle = "#c2d1e2";
+  ctx.fillStyle = dark ? "#3b516c" : "#c2d1e2";
   ctx.fill(base);
   for (const id of visible) {
-    const tile = tiles.get(id),
-      focus = highlight === id;
-    if (!tile && !focus && !pending.has(id)) continue;
+    const tile = tiles.get(id);
+    const waiting = pending?.has(id);
+    if (!tile && highlight !== id && !waiting) continue;
     const [x, y] = pos(id);
     ctx.beginPath();
-    ctx.roundRect(x, y, side, side, radius);
-    ctx.fillStyle = tile ? color(tile.owner) : color(you || 1);
-    ctx.globalAlpha = tile ? 1 : pending.has(id) ? 0.66 : 0.38;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    if (focus) {
-      ctx.lineWidth = keyboard ? 2.5 : 1.5;
-      ctx.strokeStyle = "#132647";
-      ctx.stroke();
+    if (!tile) {
+      ctx.roundRect(x, y, side, side, radius);
+      ctx.fillStyle = replay ? "white" : color(you || 1);
+      ctx.globalAlpha = waiting ? 0.66 : 0.38;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      continue;
     }
-    if (tile?.owner === you) {
+    // Extend shared edges only. Diagonal claims and opposite shores stay separate.
+    const mask = neighbors(id);
+    const n = mask & 1 && tiles.get(id - COLS)?.owner === tile.owner ? join : 0;
+    const e = mask & 2 && tiles.get(id + 1)?.owner === tile.owner ? join : 0;
+    const s = mask & 4 && tiles.get(id + COLS)?.owner === tile.owner ? join : 0;
+    const w = mask & 8 && tiles.get(id - 1)?.owner === tile.owner ? join : 0;
+    ctx.roundRect(x - w, y - n, side + w + e, side + n + s, [
+      n || w ? 0 : radius,
+      n || e ? 0 : radius,
+      s || e ? 0 : radius,
+      s || w ? 0 : radius,
+    ]);
+    ctx.fillStyle = color(tile.owner);
+    ctx.fill();
+    if (tile.owner === you) {
       ctx.beginPath();
-      ctx.arc(x + side / 2, y + side / 2, Math.max(1, side * 0.115), 0, Math.PI * 2);
+      ctx.arc(x + side / 2, y + side / 2, Math.max(0.55, side * 0.115), 0, Math.PI * 2);
       ctx.fillStyle = "white";
       ctx.fill();
     }
-    if (tile && tile.until > now) {
+    if (!replay && tile.until > now) {
       lockVisible = true;
-      const rem = Math.min(1, (tile.until - now) / LOCK_MS);
+      const remaining = Math.min(LOCK_MS, tile.until - now);
+      const elapsed = LOCK_MS - remaining;
+      if (motion && elapsed < 420) {
+        const progress = elapsed / 420;
+        const inset = side * 0.28 * (1 - progress) ** 2;
+        ctx.beginPath();
+        ctx.roundRect(x + inset, y + inset, side - 2 * inset, side - 2 * inset, radius);
+        ctx.strokeStyle = "white";
+        ctx.globalAlpha = 0.85 * (1 - progress);
+        ctx.lineWidth = Math.min(3, side * 0.15);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = "white";
-      ctx.fillRect(x + 0.14 * side, y + 0.8 * side, 0.72 * side * rem, Math.min(3, side * 0.12));
+      ctx.fillRect(
+        x + 0.14 * side,
+        y + 0.8 * side,
+        (0.72 * side * remaining) / LOCK_MS,
+        Math.min(3, side * 0.12),
+      );
     }
+  }
+
+  if (highlight !== null) {
+    const [x, y] = pos(highlight);
+    ctx.beginPath();
+    ctx.roundRect(x, y, side, side, radius);
+    ctx.lineWidth = keyboard ? 2.5 : 1.5;
+    ctx.strokeStyle = dark ? "#f2f8ff" : "#132647";
+    ctx.stroke();
   }
 
   if (u >= 14) {
@@ -153,7 +198,7 @@ export function draw(canvas: HTMLCanvasElement, size: Size, view: View, frame: F
     ctx.textAlign = "center";
     const labels: { x: number; y: number; width: number }[] = [];
     for (const { name, cell } of cities) {
-      if (!visible.includes(cell) || cell === highlight || tiles.has(cell) || pending.has(cell))
+      if (!visible.includes(cell) || cell === highlight || tiles.has(cell) || pending?.has(cell))
         continue;
       const [x, y] = pos(cell);
       const width = ctx.measureText(name).width + 16;
@@ -172,13 +217,13 @@ export function draw(canvas: HTMLCanvasElement, size: Size, view: View, frame: F
       labels.push({ x, y, width });
       ctx.beginPath();
       ctx.arc(x + side / 2, y + side / 2, 3, 0, Math.PI * 2);
-      ctx.fillStyle = "#425675";
+      ctx.fillStyle = dark ? "#cadcf2" : "#425675";
       ctx.fill();
-      ctx.fillStyle = "#ffffffed";
+      ctx.fillStyle = dark ? "#182a44f5" : "#ffffffed";
       ctx.beginPath();
       ctx.roundRect(x + side / 2 - width / 2, y - 26, width, 21, 6);
       ctx.fill();
-      ctx.fillStyle = "#273c59";
+      ctx.fillStyle = dark ? "#e3efff" : "#273c59";
       ctx.fillText(name, x + side / 2, y - 11);
     }
   }

@@ -48,7 +48,7 @@ export function readView() {
   return { x, y, zoom };
 }
 export function viewURL(view: View) {
-  const url = new URL(location.href);
+  const url = new URL(location.pathname, location.origin);
   url.hash = view.zoom === 1 ? "" : [view.x, view.y, view.zoom].map((n) => n.toFixed(3)).join(",");
   return url.href;
 }

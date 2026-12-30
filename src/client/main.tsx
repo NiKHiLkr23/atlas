@@ -1,90 +1,166 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { cells } from "../protocol";
-import { useWorld } from "./useWorld";
+import { useWorld, type World } from "./useWorld";
 import { WorldMap } from "./WorldMap";
+import { useReplay } from "./Timeline";
 import { player, color } from "./render";
-import { home, viewURL } from "./camera";
+import { home, viewURL, type View } from "./camera";
 import "./style.css";
 
-function App() {
-  const world = useWorld();
+function Connection({ world }: { world: World }) {
   const live = world.link === "Live";
-  const mine = [...world.tiles.values()].filter((t) => t.owner === world.you).length;
-  const view = useRef(home);
-  const [share, setShare] = useState("Copy view");
-  const copyTimer = useRef(0);
+  return (
+    <>
+      <button
+        className="link"
+        data-live={live}
+        popoverTarget="connection"
+        aria-label={world.link + " · Connection details"}
+      >
+        <i />
+        {world.link}
+        <span>{world.latency === undefined ? "" : world.latency + " ms"}</span>
+      </button>
+      <aside id="connection" popover="auto" aria-label="Connection details">
+        <button popoverTarget="connection" popoverTargetAction="hide" aria-label="Close details">
+          ×
+        </button>
+        <h2>Live board</h2>
+        <dl>
+          <dt>Connection</dt>
+          <dd>{world.link}</dd>
+          <dt>Round trip</dt>
+          <dd>{world.latency === undefined ? "–" : world.latency + " ms"}</dd>
+          <dt>Latest revision</dt>
+          <dd>{world.board.seq}</dd>
+          <dt>Last sync</dt>
+          <dd>{world.sync || "Waiting"}</dd>
+          <dt>Pending claims</dt>
+          <dd>{world.pending.size}</dd>
+          <dt>Conflicts this visit</dt>
+          <dd>{world.conflicts}</dd>
+        </dl>
+      </aside>
+    </>
+  );
+}
+
+function ShareView({ view }: { view: { current: View } }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef(0);
   async function copy() {
+    const url = viewURL(view.current);
     try {
-      await navigator.clipboard.writeText(viewURL(view.current));
-      setShare("Copied");
-      clearTimeout(copyTimer.current);
-      copyTimer.current = window.setTimeout(() => setShare("Copy view"), 1700);
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      window.prompt("Share the board", viewURL(view.current));
+      window.prompt("Copy this live map view", url);
     }
   }
   return (
-    <main>
-      <header>
-        <h1>
-          <img src="/mark.svg" alt="" width="36" height="36" />
-          Atlas
-        </h1>
-        <div className="link" data-live={live}>
-          <i />
-          {world.link}
-        </div>
-        <button className="copy" onClick={copy}>
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          >
-            <path d="M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l1.5-1.5" />
-          </svg>
-          {share}
-        </button>
-      </header>
+    <button
+      className="copy"
+      onClick={copy}
+      aria-label={copied ? "View copied" : "Copy live map view"}
+      title="Copy a link to this location on the live board"
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path
+          d={
+            copied
+              ? "m4 12 5 5L20 6"
+              : "M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l1.5-1.5"
+          }
+        />
+      </svg>
+      <span aria-live="polite">{copied ? "Copied" : "Copy view"}</span>
+    </button>
+  );
+}
 
-      <div className="bar">
-        <span className="swatch" style={{ background: world.you ? color(world.you) : undefined }} />
-        <strong title="You">{world.you ? player(world.you) : "Joining…"}</strong>
-        <span className="count">
-          {mine} {mine === 1 ? "tile" : "tiles"}
-        </span>
-        <span className="presence">
+function initialTheme() {
+  try {
+    return localStorage.getItem("atlas-theme") === "dark";
+  } catch {
+    return false;
+  }
+}
+
+function App() {
+  const world = useWorld();
+  const frame = useReplay(world.board);
+  const view = useRef(home);
+  const [dark, setDark] = useState(initialTheme);
+  const mine = [...frame.tiles.values()].filter((tile) => tile.owner === frame.you).length;
+  function toggleTheme() {
+    setDark(!dark);
+    try {
+      localStorage.setItem("atlas-theme", dark ? "light" : "dark");
+    } catch {
+      /* Storage may be disabled. Keep the choice for this tab. */
+    }
+  }
+  return (
+    <main data-theme={dark ? "dark" : "light"}>
+      <h1>
+        <img src="/mark.svg" alt="" width="34" height="34" />
+        Atlas
+      </h1>
+      <header>
+        <Connection world={world} />
+        <button
+          className="theme"
+          aria-label="Dark map"
+          aria-pressed={dark}
+          onClick={toggleTheme}
+          title="Switch map theme"
+        >
           <svg
             width="18"
             height="18"
             viewBox="0 0 24 24"
-            fill="none"
             stroke="currentColor"
             strokeWidth="1.7"
             strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
           >
-            <circle cx="9" cy="8" r="3.5" />
-            <path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3 3 0 0 1 0 6M18 14.5q4 1 4 5" />
+            <path
+              d={
+                dark
+                  ? "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
+                  : "M21 14A9.5 9.5 0 0 1 10 3a9.5 9.5 0 1 0 11 11Z"
+              }
+            />
           </svg>
-          {live ? world.online : "–"} online
-        </span>
-      </div>
-      <WorldMap
-        world={world}
-        onView={(v) => {
-          view.current = v;
-        }}
-      />
-      <footer>
+        </button>
+        <ShareView view={view} />
+      </header>
+      <WorldMap world={world} frame={frame} dark={dark} viewRef={view} />
+      <div className="bar">
+        <span className="swatch" style={{ background: frame.you ? color(frame.you) : undefined }} />
+        <strong>{frame.you ? player(frame.you) : "Joining…"}</strong>
         <span>
-          {world.tiles.size.toLocaleString("en-US")} / {cells.length.toLocaleString("en-US")} claimed
+          {mine} {mine === 1 ? "tile" : "tiles"}
         </span>
-        <span>Rev {world.seq}</span>
-        <span>{world.latency ?? "–"} ms</span>
+        <span className="presence">{world.link === "Live" ? world.online : "–"} online</span>
+      </div>
+      {frame.controls}
+      <footer>
+        {frame.tiles.size.toLocaleString("en-US")} / {cells.length.toLocaleString("en-US")} claimed · Rev{" "}
+        {frame.revision}
       </footer>
     </main>
   );

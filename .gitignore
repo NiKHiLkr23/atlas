@@ -6,5 +6,3 @@ dist/
 .dev.vars*
 *.log
 .DS_Store
-coverage/
-test-results/

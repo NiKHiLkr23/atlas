@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { MAP, type Claim, type Message, type Tile } from "../protocol";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  MAP,
+  PROTOCOL,
+  MAX_DELTA,
+  type Capture,
+  type Cursor,
+  type Claim,
+  type Message,
+  type Tile,
+} from "../protocol";
 
 const reasons = {
   invalid: "Choose a land tile on the current map.",
@@ -9,7 +18,23 @@ const reasons = {
   slow: "Give it a moment before your next claim.",
 };
 
-type Board = { tiles: Map<number, Tile>; seq: number; you: number };
+export type Board = { tiles: Map<number, Tile>; seq: number; you: number; history: Capture[] };
+export type World = ReturnType<typeof useWorld>;
+type RemoteCursor = Extract<Message, { type: "cursor" }>;
+
+// Live changes and reconnect deltas have the same order and replay semantics.
+function advance(board: Board, changes: Capture[]): Board {
+  if (!changes.length) return board;
+  const tiles = new Map(board.tiles);
+  for (const tile of changes) tiles.set(tile.cell, tile);
+  return {
+    ...board,
+    tiles,
+    seq: changes[changes.length - 1].version,
+    history: board.history.concat(changes).slice(-MAX_DELTA),
+  };
+}
+
 type Link = "Connecting" | "Live" | "Reconnecting" | "Update available";
 
 async function session() {
@@ -23,13 +48,18 @@ async function session() {
 }
 
 export function useWorld() {
-  const [board, setBoard] = useState<Board>({ tiles: new Map(), seq: 0, you: 0 });
+  const [board, setBoard] = useState<Board>({ tiles: new Map(), seq: 0, you: 0, history: [] });
   const [link, setLink] = useState<Link>("Connecting");
   const [online, setOnline] = useState(0);
   const [latency, setLatency] = useState<number>();
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(new Set<number>());
-  const offset = useRef(0);
+  const [sync, setSync] = useState("");
+  const [conflicts, setConflicts] = useState(0);
+  const receiveCursor = useRef<((cursor: RemoteCursor) => void) | null>(null);
+  const sendCursor = useRef<((cell: number | null) => void) | null>(null);
+  const [offset, setOffset] = useState(0);
+  const now = useCallback(() => Date.now() + offset, [offset]);
   const transport = useRef<(cell: number, version: number) => void>(() => {});
 
   useEffect(() => {
@@ -57,6 +87,7 @@ export function useWorld() {
       const old = socket;
       socket = undefined;
       old?.close();
+      sendCursor.current = null;
       transport.current = () => {};
     }
     function retry() {
@@ -102,7 +133,7 @@ export function useWorld() {
           switch (msg.type) {
             case "board": {
               clearTimeout(timeout);
-              if (msg.map !== MAP) {
+              if (msg.map !== MAP || msg.protocol !== PROTOCOL) {
                 reset();
                 setLink("Update available");
                 return;
@@ -124,14 +155,24 @@ export function useWorld() {
                 );
               epoch = msg.epoch;
               wait = 400;
-              offset.current = msg.now - Date.now();
+              setOffset(msg.now - Date.now());
               seq = msg.seq;
-              setBoard((prev) => {
-                const tiles = delta ? new Map(prev.tiles) : new Map<number, Tile>();
-                for (const tile of msg.tiles) tiles.set(tile.cell, tile);
-                return { tiles, you: msg.you, seq: msg.seq };
-              });
+              setBoard((prev) =>
+                msg.from === null
+                  ? {
+                      tiles: new Map<number, Tile>(msg.tiles.map((tile) => [tile.cell, tile])),
+                      history: msg.history,
+                      seq: msg.seq,
+                      you: msg.you,
+                    }
+                  : { ...advance(prev, msg.tiles), you: msg.you },
+              );
+              setSync(delta ? "Resumed · " + msg.tiles.length + " missed" : "Full snapshot");
               setLink("Live");
+              sendCursor.current = (cell) => {
+                if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount === 0)
+                  ws.send(JSON.stringify({ type: "cursor", cell } satisfies Cursor));
+              };
               transport.current = (cell, expected) => {
                 if (
                   ws.readyState !== WebSocket.OPEN ||
@@ -147,27 +188,27 @@ export function useWorld() {
               heartbeat = window.setInterval(ping, 20000);
               break;
             }
+            case "cursor":
+              receiveCursor.current?.(msg);
+              break;
             case "change":
               if (msg.seq <= seq) return;
               if (!epoch || msg.seq !== seq + 1) return retry();
               seq = msg.seq;
-              setBoard((prev) => ({
-                ...prev,
-                seq: msg.seq,
-                tiles: new Map(prev.tiles).set(msg.tile.cell, msg.tile),
-              }));
+              setBoard((prev) => advance(prev, [msg.tile]));
               break;
             case "result":
               clearTimeout(claims.get(msg.op)?.timer);
               claims.delete(msg.op);
               updatePending();
+              if (msg.status === "conflict") setConflicts((count) => count + 1);
               if (msg.status !== "accepted") notify(reasons[msg.status]);
               if (msg.seq > seq) retry();
               break;
             case "pong": {
               clearTimeout(timeout);
               const ms = performance.now() - sent;
-              offset.current = msg.now - Date.now() + ms / 2;
+              setOffset(msg.now - Date.now() + ms / 2);
               setLatency(Math.round(ms));
               break;
             }
@@ -198,13 +239,17 @@ export function useWorld() {
   }, []);
 
   return {
-    ...board,
+    board,
+    sync,
+    conflicts,
+    sendCursor,
+    receiveCursor,
     online,
     latency,
     link,
     notice,
     pending,
-    now: () => Date.now() + offset.current,
+    now,
     claim: (cell: number) => transport.current(cell, board.tiles.get(cell)?.version ?? 0),
   };
 }
