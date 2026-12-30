@@ -2,55 +2,60 @@
 
 [Play Atlas](https://atlas.nikhilkr23.workers.dev/)
 
-Atlas is a shared real-time world map of **3,081 land tiles**. Click any land tile to claim it in your color. A white dot marks your tiles. Each claim stays protected for **3 seconds**, after which anyone can take it back.
+Atlas is a multiplayer game played on a world map. Everyone shares the same 3,081 land tiles.
 
 ## How to play
 
-- **Navigate:** Drag to pan, scroll or pinch to zoom, or press `K` to fly smoothly to any of 18 cities. On touch devices, tapping from globe view zooms in before claiming.
-- **Keyboard:** With the map focused, use arrow keys to select land, `Enter` or `Space` to claim, `+` and `−` to zoom, and `Home` to fit the world.
-- **Identity & sharing:** Pick a display name on entry (or click your badge in the bottom-left pill anytime to rename). Tabs in the same browser profile share one guest identity; open a private window to play as a second guest. **Copy view** shares your exact coordinates and zoom on the live board.
-- **Territories & presence:** Adjacent tiles owned by the same player fuse visually while remaining individually claimable. Live cursors show where other connected players are pointing, and clicking the top-left status pill opens real connection telemetry.
+- Press `K` to jump to a city, or drag the map and scroll or pinch to zoom.
+- Click a land tile to claim it. It's yours for at least 3 seconds. After that, anyone can take it.
+- Claim neighboring tiles to grow your territory. A white dot marks each tile you own.
+- Use **Copy view** to bring a friend to the same spot on the map.
 
-## Architecture
+Want to try it by yourself? Open the link in a private window as well. Regular tabs share the same player, so the private window lets you play as someone else.
+
+## How it works
+
+I built Atlas with React and TypeScript. React handles the controls and player stats. I used Canvas to draw the map, cursors and animations. The map is generated from [Natural Earth](https://www.naturalearthdata.com/) data.
 
 ```text
-Browser (React + Canvas 2D)
-  ├── POST /session   ──▶  Cloudflare Worker (stateless edge)
-  └── WSS  /live      ──▶  Origin check + SHA-256 cookie digest
-                              │
-                              ▼
-                     Durable Object: World ("land-<mapHash>")
-                     ├── Co-located SQLite (players, tiles, captures, world_meta)
-                     ├── Warm in-memory tile snapshot & 200-event delta ring
-                     └── Hibernatable WebSocket broadcast & coalescing queues
+Browser (React + Canvas)
+         │
+      WebSocket
+         │
+Cloudflare Worker
+         │
+World (Durable Object + SQLite)
 ```
 
-- **Map data:** Precomputed offline from [Natural Earth 110m land vectors](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) via [world-atlas](https://github.com/topojson/world-atlas) using a D3 Robinson projection onto a `164 × 71` grid (`3,081` land cells) with 4-way NESW adjacency bitmasks. Changing the land mask produces a new hash and isolates storage in a separate Durable Object so existing coordinates are never remapped.
-- **Guest sessions:** `POST /session` sets an `HttpOnly`, `SameSite=Strict` guest cookie (`Secure` over HTTPS). Simultaneous tabs coordinate initial session setup through `navigator.locks` so they agree on one guest cookie. The Worker hashes that cookie with SHA-256 before forwarding it to the Durable Object.
-- **Persistence:** Co-located SQLite inside the Durable Object stores `players` (session digest + optional display name), current `tiles` (`cell`, `owner`, `version`, `until`), an append-only `captures` log (`seq`, `player`, `op`, `cell`, `previous`, `time`), and `world_meta` (`epoch`).
+The Worker gives you a guest session and connects you to the same world as everyone else. The world runs in a single Cloudflare Durable Object. It decides who owns each tile, saves changes in SQLite and sends updates to everyone connected.
 
-## Real-time updates, conflicts & reconnection
+### What if two people click the same tile?
 
-- **WebSockets & hibernation:** Sockets attach via `ctx.acceptWebSocket` with `{ id, map }` stored in `ws.serializeAttachment()`. Heartbeats (`"ping"` / `"pong"`) are answered at Cloudflare's edge with `setWebSocketAutoResponse` so idle connections stay hibernated without waking the Durable Object.
-- **Atomic captures & conflict handling:** Every capture sends `{ cell, expected, op }` and runs synchronously inside `ctx.storage.transactionSync`. The server checks same-player ownership, optimistic concurrency (`expected === tile.version`), and the 3-second lock (`tile.until > now`), appends a capture with a monotonic `seq`, upserts `tiles` (`ON CONFLICT DO UPDATE`), and replies with `accepted`, `conflict`, `locked`, or `owned` plus the authoritative tile state.
-- **Reconnect recovery:** Clients track `(epoch, seq)` and reconnect with `?epoch=...&since=...`. Gaps up to 200 captures replay from the in-memory delta ring; stale clients or fresh epochs receive the cached full snapshot. `offline`/`online`, `pagehide`/`pageshow`, and `visibilitychange` listeners pause retries offline and probe immediately when a backgrounded tab becomes active.
-- **Fan-out & rendering efficiency:** The Durable Object keeps warm in-memory mirrors (`tilesMap`, `deltaRing`, `sessionCache`, `playerNames`) to avoid repeated full table scans across joins, coalesces cursor updates into `100ms` batches, debounces presence broadcasts over `150ms` (only emitting when unique online count changes), and micro-batches capture bursts over `20ms` while sending quiet single clicks immediately. On the client, live tiles and peer cursors live in a mutable `WorldStore` rendered by a single demand-driven `requestAnimationFrame` Canvas 2D loop (with viewport culling, cached coastlines, capped effect pools, and up to 20 full cursor nameplates in view), while React HUD counters update on a throttled `100ms` cadence.
+Say we both click Bengaluru at the same time. Each of us sends the tile version we saw. The first valid claim wins and changes that version. When the second claim arrives, the server sees that the version has changed and sends back the current owner.
+
+The server saves the new owner and the capture history in one transaction. Each claim has a unique ID so the same move can't be counted twice.
+
+### What if you lose your connection?
+
+Every capture gets a number. If your browser last saw capture 185 and the world is now at 190, the server sends you the five moves you missed. If you missed more than 200 moves, you get the current board instead.
 
 ## Trade-offs
 
-- **Single Durable Object vs. sharded multi-region:** One SQLite-backed Durable Object keeps locks linearizable, transactions local, and sequence numbers strictly ordered without Redis or external database pools—at the cost of higher latency for distant regions and a single-isolate scaling ceiling. Scaling to much larger rooms would separate fan-out into regional relay Durable Objects or shard the grid spatially (captures are single-tile atomic; territory merging is purely visual).
-- **Authoritative optimistic concurrency vs. CRDTs:** Contested ownership with a 3-second lock requires linearizability; CRDTs would let two players believe they hold the same lock before silently reconciling. Instead, clients show a pending shimmer until the server commits or returns localized conflict feedback.
-- **Native WebSockets vs. Socket.IO:** Native WebSockets integrate directly with Cloudflare's Hibernation API, avoid fallback transport weight, and keep the shared wire protocol small (`src/protocol.ts`).
-- **Anonymous cookies vs. accounts:** Enables instant play and consistent multi-tab identity per browser profile, trading away cross-device persistence.
-- **Append-only capture log:** Powers `since`-based delta recovery and auditability, while growing over time unless periodic compaction (retaining the latest `MAX_DELTA` rows and `MAX(seq)`) is added.
+I went with one Durable Object because there's only one shared map. It keeps the game logic and storage together, and I don't have to manage a separate database or keep multiple servers in sync. The downside is that one instance handles every move, and players farther away may see updates a little later.
 
-## Run locally & deploy
+You can play without an account, but your identity stays in that browser profile.
 
-Requires Node.js 24 and npm.
+## Run locally
+
+You'll need Node.js 24 and npm.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Wrangler (state is stored under `.wrangler/` and needs no Cloudflare account). Run `npm run build` after client edits, `npm run map` to regenerate the Natural Earth grid, and `npm run deploy` with a unique Worker name in `wrangler.jsonc` to publish to Cloudflare.
+Open the local URL printed by Wrangler. You don't need a Cloudflare account to run Atlas locally.
+
+## Deploy
+
+Sign in to Cloudflare with Wrangler, set a unique Worker name in `wrangler.jsonc` and run `npm run deploy`.
