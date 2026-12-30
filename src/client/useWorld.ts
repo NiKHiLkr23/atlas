@@ -5,9 +5,11 @@ import {
   MAX_DELTA,
   cursorInterval,
   isLand,
+  normalizeName,
   type Claim,
   type Cursor,
   type Message,
+  type SetName,
   type Tile,
 } from "../protocol";
 import { WorldStore, type HudSnapshot } from "./worldStore";
@@ -26,6 +28,7 @@ export type World = {
   now: () => number;
   claim: (cell: number) => void;
   sendCursor: (cell: number | null) => void;
+  setName: (name: string) => boolean;
   retryNow: () => void;
 };
 
@@ -58,6 +61,7 @@ export function useWorld(): World {
   const [hud, setHud] = useState<HudSnapshot>(() => store.snapshot());
   const transportRef = useRef<(cell: number, expected: number) => void>(() => {});
   const cursorTransportRef = useRef<(cell: number | null) => void>(() => {});
+  const nameTransportRef = useRef<(name: string) => void>(() => {});
   const retryTriggerRef = useRef<() => void>(() => {});
 
   // Client-side adaptive cursor throttle state (never triggers React renders).
@@ -124,6 +128,7 @@ export function useWorld(): World {
         }
       }
       cursorTransportRef.current = () => {};
+      nameTransportRef.current = () => {};
       transportRef.current = () => {};
     }
 
@@ -255,6 +260,7 @@ export function useWorld(): World {
               wait = 400;
               store.setClockOffset(msg.now - Date.now(), false);
 
+              const names = Array.isArray(msg.names) ? msg.names : [];
               if (isDelta) {
                 store.applyDeltaBoard(
                   msg.tiles,
@@ -262,6 +268,7 @@ export function useWorld(): World {
                   msg.seq,
                   msg.online,
                   `Resumed · ${msg.tiles.length} missed`,
+                  names,
                 );
                 if (prevEpoch && msg.tiles.length > 0) {
                   notify(
@@ -269,12 +276,18 @@ export function useWorld(): World {
                   );
                 }
               } else {
-                store.applyFullBoard(msg.tiles, msg.you, msg.seq, msg.online, "Full snapshot");
+                store.applyFullBoard(msg.tiles, msg.you, msg.seq, msg.online, "Full snapshot", names);
               }
 
               cursorTransportRef.current = (cell) => {
                 if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount === 0) {
                   ws.send(JSON.stringify({ type: "cursor", cell } satisfies Cursor));
+                }
+              };
+
+              nameTransportRef.current = (name) => {
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(JSON.stringify({ type: "name", name } satisfies SetName));
                 }
               };
 
@@ -333,6 +346,12 @@ export function useWorld(): World {
               }
               break;
             }
+
+            case "player":
+              if (typeof msg.name === "string" && Number.isSafeInteger(msg.id)) {
+                store.setPlayerName(msg.id, msg.name);
+              }
+              break;
 
             case "presence":
               store.setOnline(msg.online);
@@ -467,6 +486,17 @@ export function useWorld(): World {
     [store],
   );
 
+  const setName = useCallback(
+    (raw: string) => {
+      const clean = normalizeName(raw);
+      if (!clean) return false;
+      if (store.you) store.setPlayerName(store.you, clean);
+      nameTransportRef.current(clean);
+      return true;
+    },
+    [store],
+  );
+
   const retryNow = useCallback(() => retryTriggerRef.current(), []);
 
   return {
@@ -475,6 +505,7 @@ export function useWorld(): World {
     now: store.now,
     claim,
     sendCursor,
+    setName,
     retryNow,
   };
 }

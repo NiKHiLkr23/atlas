@@ -19,10 +19,7 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem("atlas-theme");
-          var dark =
-            saved === "dark" ||
-            (saved === null && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var dark = localStorage.getItem("atlas-theme") === "dark";
           document.documentElement.dataset.theme = dark ? "dark" : "light";
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute("content", dark ? "#0c1524" : "#f3f8fe");

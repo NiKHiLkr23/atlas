@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { cells } from "../protocol";
+import { MAX_NAME_LEN, cells, normalizeName } from "../protocol";
 import { home, viewURL, type View } from "./camera";
 import { Logo } from "./Logo";
 import { color, player } from "./places";
@@ -11,6 +11,7 @@ import "./style.css";
 function Connection({ world }: { world: World }) {
   const { hud } = world;
   const live = hud.link === "Live";
+  const displayName = hud.you ? (hud.myName ?? player(hud.you)) : "Joining…";
   return (
     <>
       <button
@@ -25,7 +26,12 @@ function Connection({ world }: { world: World }) {
         {hud.latency !== undefined && <span className="mono">{hud.latency} ms</span>}
       </button>
 
-      <aside id="connection" className="glass-panel conn-popover" popover="auto" aria-label="Connection details">
+      <aside
+        id="connection"
+        className="glass-panel conn-popover"
+        popover="auto"
+        aria-label="Connection details"
+      >
         <div className="conn-head">
           <h2>Connection</h2>
           <button
@@ -39,6 +45,8 @@ function Connection({ world }: { world: World }) {
           </button>
         </div>
         <dl>
+          <dt>Player</dt>
+          <dd>{displayName}</dd>
           <dt>Status</dt>
           <dd>{hud.link}</dd>
           <dt>Round trip</dt>
@@ -59,7 +67,13 @@ function Connection({ world }: { world: World }) {
   );
 }
 
-function ShareView({ view, onAnnounce }: { view: { current: View }; onAnnounce: (msg: string) => void }) {
+function ShareView({
+  view,
+  onAnnounce,
+}: {
+  view: { current: View };
+  onAnnounce: (msg: string) => void;
+}) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
 
@@ -108,15 +122,111 @@ function ShareView({ view, onAnnounce }: { view: { current: View }; onAnnounce: 
   );
 }
 
+function NameModal({
+  you,
+  currentName,
+  dark,
+  editing,
+  onSave,
+  onDismiss,
+}: {
+  you: number;
+  currentName: string | null;
+  dark: boolean;
+  editing: boolean;
+  onSave: (name: string) => void;
+  onDismiss: () => void;
+}) {
+  const fallback = player(you);
+  const [draft, setDraft] = useState(currentName ?? "");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onDismiss();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDismiss]);
+
+  const clean = normalizeName(draft);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!clean) return;
+    onSave(clean);
+  }
+
+  return (
+    <div
+      className="name-modal-backdrop"
+      role="presentation"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget && editing) onDismiss();
+      }}
+    >
+      <div
+        className="glass-panel name-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="name-modal-title"
+      >
+        <div className="name-modal-head">
+          <Logo size={38} />
+          <div>
+            <h2 id="name-modal-title">{editing ? "Update your name" : "Welcome to Atlas"}</h2>
+            <p>
+              {editing
+                ? "Your name updates live across the world map."
+                : "Choose a name so others know whose territory they're claiming."}
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={submit} className="name-modal-form">
+          <label className="name-field">
+            <span className="swatch name-swatch" style={{ background: color(you, dark) }} />
+            <input
+              ref={inputRef}
+              type="text"
+              maxLength={MAX_NAME_LEN}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={`Enter your name (e.g. ${fallback})`}
+              autoComplete="nickname"
+              aria-label="Display name"
+            />
+            <span className="name-count mono">
+              {clean ? clean.length : 0}/{MAX_NAME_LEN}
+            </span>
+          </label>
+
+          <div className="name-modal-actions">
+            <button type="submit" className="name-submit" disabled={!clean}>
+              {editing ? "Save name" : "Enter the map"}
+            </button>
+            <button type="button" className="name-skip" onClick={onDismiss}>
+              {editing ? "Cancel" : `Continue as ${fallback}`}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// Always default to light mode regardless of OS color-scheme preference.
 function initialTheme(): boolean {
   try {
-    const saved = localStorage.getItem("atlas-theme");
-    if (saved === "dark") return true;
-    if (saved === "light") return false;
+    return localStorage.getItem("atlas-theme") === "dark";
   } catch {
-    /* ignore */
+    return false;
   }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 function App() {
@@ -125,6 +235,13 @@ function App() {
   const view = useRef<View>(home);
   const [dark, setDark] = useState(initialTheme);
   const [announcement, setAnnouncement] = useState("");
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+
+  const showWelcomeModal =
+    hud.link === "Live" && hud.you > 0 && !hud.myName && !welcomeDismissed;
+  const showNameModal = editingName || showWelcomeModal;
+  const displayName = hud.you ? (hud.myName ?? player(hud.you)) : "Joining…";
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -201,11 +318,19 @@ function App() {
 
       <div className="hud-bottom-left">
         <div className="glass-pill stats-pill">
-          <span
-            className="swatch"
-            style={{ background: hud.you ? color(hud.you, dark) : undefined }}
-          />
-          <strong className="player-name">{hud.you ? player(hud.you) : "Joining…"}</strong>
+          <button
+            type="button"
+            className="identity-btn"
+            disabled={!hud.you || hud.link !== "Live"}
+            onClick={() => setEditingName(true)}
+            title="Change your display name"
+          >
+            <span
+              className="swatch"
+              style={{ background: hud.you ? color(hud.you, dark) : undefined }}
+            />
+            <strong className="player-name">{displayName}</strong>
+          </button>
           <span className="stat-muted mono">
             {hud.mine} {hud.mine === 1 ? "tile" : "tiles"}
           </span>
@@ -219,6 +344,25 @@ function App() {
           </span>
         </div>
       </div>
+
+      {showNameModal && hud.you > 0 && (
+        <NameModal
+          you={hud.you}
+          currentName={hud.myName}
+          dark={dark}
+          editing={editingName}
+          onSave={(name) => {
+            world.setName(name);
+            setWelcomeDismissed(true);
+            setEditingName(false);
+            setAnnouncement(`Display name set to ${name}`);
+          }}
+          onDismiss={() => {
+            setWelcomeDismissed(true);
+            setEditingName(false);
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -1,5 +1,6 @@
-import { type CursorItem, type Tile } from "../protocol";
+import { type CursorItem, type NameItem, type Tile } from "../protocol";
 import { center } from "./camera";
+import { player as fallbackPlayer } from "./places";
 
 export type LinkStatus = "Connecting" | "Live" | "Reconnecting" | "Offline" | "Update available";
 
@@ -29,6 +30,7 @@ export type PeerCursor = {
 export type HudSnapshot = {
   link: LinkStatus;
   you: number;
+  myName: string | null;
   seq: number;
   claimed: number;
   mine: number;
@@ -51,6 +53,7 @@ export class WorldStore {
   readonly captureFx = new Map<number, CaptureFx>();
   readonly recoilFx = new Map<number, RecoilFx>();
   readonly peers = new Map<number, PeerCursor>();
+  readonly names = new Map<number, string>();
 
   you = 0;
   seq = 0;
@@ -84,10 +87,15 @@ export class WorldStore {
     }
   }
 
+  nameOf(id: number): string {
+    return this.names.get(id) ?? fallbackPlayer(id);
+  }
+
   snapshot(): HudSnapshot {
     return {
       link: this.link,
       you: this.you,
+      myName: this.you ? (this.names.get(this.you) ?? null) : null,
       seq: this.seq,
       claimed: this.claimed,
       mine: this.mine,
@@ -146,11 +154,20 @@ export class WorldStore {
     }
   }
 
-  applyFullBoard(tiles: Tile[], you: number, seq: number, online: number, syncLabel: string) {
+  applyFullBoard(
+    tiles: Tile[],
+    you: number,
+    seq: number,
+    online: number,
+    syncLabel: string,
+    names: NameItem[],
+  ) {
     this.tiles.clear();
     this.captureFx.clear();
     this.recoilFx.clear();
     this.peers.clear();
+    this.names.clear();
+    for (const [id, name] of names) this.names.set(id, name);
     let mine = 0;
     for (const tile of tiles) {
       this.tiles.set(tile.cell, tile);
@@ -167,12 +184,20 @@ export class WorldStore {
     this.emitHud(true);
   }
 
-  applyDeltaBoard(tiles: Tile[], you: number, seq: number, online: number, syncLabel: string) {
+  applyDeltaBoard(
+    tiles: Tile[],
+    you: number,
+    seq: number,
+    online: number,
+    syncLabel: string,
+    names: NameItem[],
+  ) {
     const youChanged = this.you !== you;
     this.you = you;
     this.online = online;
     this.sync = syncLabel;
     this.link = "Live";
+    for (const [id, name] of names) this.names.set(id, name);
     if (youChanged) {
       let mine = 0;
       for (const tile of this.tiles.values()) if (tile.owner === you) mine++;
@@ -180,6 +205,13 @@ export class WorldStore {
     }
     this.applyChanges(tiles, seq, false);
     this.emitHud(true);
+  }
+
+  setPlayerName(id: number, name: string) {
+    if (this.names.get(id) === name) return;
+    this.names.set(id, name);
+    this.requestFrame();
+    if (id === this.you) this.emitHud(true);
   }
 
   applyChanges(changes: Tile[], seq: number, animate = true) {

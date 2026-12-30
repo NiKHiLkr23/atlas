@@ -1,6 +1,6 @@
 import { COLS, ROWS, LOCK_MS, isLand, neighbors } from "../protocol";
 import { viewport, worldToScreen, type Size, type View } from "./camera";
-import { cities, color, parallels, meridians, player } from "./places";
+import { cities, color, parallels, meridians } from "./places";
 import type { WorldStore } from "./worldStore";
 
 export type ArrivalHalo = {
@@ -663,7 +663,7 @@ export function draw(
       ctx.strokeStyle = "#ffffff";
       ctx.stroke();
 
-      const label = player(peer.player);
+      const label = store.nameOf(peer.player);
       const pillW = ctx.measureText(label).width + 14;
       const pillH = 20;
       const flipLeft = sx + 12 + pillW > size.width - 10;

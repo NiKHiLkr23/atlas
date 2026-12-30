@@ -25,7 +25,7 @@ Browser (React + Canvas 2D)
 ```
 
 - **Map data:** Generated offline from [Natural Earth 110m land vectors](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) via [world-atlas](https://github.com/topojson/world-atlas) using a D3 Robinson projection onto a `164 × 71` grid (`3,081` land cells) with precomputed 4-way NESW adjacency bitmasks. Changing the land mask changes the hash and automatically isolates storage into a new Durable Object without remapping old coordinates.
-- **Identity & multi-tab coordination:** `POST /session` mints an `HttpOnly`, `SameSite=Strict` guest cookie. The browser serializes initial session setup across simultaneous tabs using the Web Locks API (`navigator.locks`) so opening multiple tabs together never creates duplicate guest IDs. On upgrade, the Worker hashes the cookie with SHA-256 and forwards only the digest to the Durable Object.
+- **Identity & multi-tab coordination:** `POST /session` mints an `HttpOnly`, `SameSite=Strict` guest cookie. The browser serializes initial session setup across simultaneous tabs using the Web Locks API (`navigator.locks`) so opening multiple tabs together never creates duplicate guest IDs. New visitors can choose a display name in a welcome modal (or edit it anytime from the bottom-left pill); names persist in SQLite and sync live across open tabs, cursors, and tile tooltips. On upgrade, the Worker hashes the cookie with SHA-256 and forwards only the digest to the Durable Object.
 - **Persistence:** SQLite inside the Durable Object stores `players`, current `tiles` (`cell`, `owner`, `version`, `until`), an append-only `captures` log (`seq`, `player`, `op`, `cell`, `previous`, `time`), and `world_meta` (`epoch`).
 
 ---

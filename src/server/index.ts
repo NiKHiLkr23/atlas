@@ -6,15 +6,17 @@ import {
   LOCK_MS,
   isLand,
   isClaim,
+  normalizeName,
   type Claim,
   type CursorItem,
   type Message,
+  type NameItem,
   type Tile,
 } from "../protocol";
 
 type Env = { WORLD: DurableObjectNamespace<World> };
 type SocketMeta = { id: number; map: string };
-type RateBucket = { start: number; count: number; claims: number; cursors: number };
+type RateBucket = { start: number; count: number; claims: number; cursors: number; names: number };
 
 const JOIN_BURST_LIMIT = 250;
 const CURSOR_FLUSH_MS = 100;
@@ -78,6 +80,7 @@ export class World extends DurableObject<Env> {
   private tilesSnapshot: Tile[] | null = null;
   private deltaRing: Tile[] = [];
   private sessionCache = new Map<string, number>();
+  private playerNames = new Map<number, string>();
   private recentOps = new Map<string, { cell: number; seq: number }>();
 
   // Rate limits & high-fanout coalescing queues (ephemeral; safe across hibernation).
@@ -107,6 +110,11 @@ export class World extends DurableObject<Env> {
         cell INTEGER NOT NULL, previous INTEGER, time INTEGER NOT NULL, UNIQUE(player, op)
       );
     `);
+    // Safe additive migration for existing live Durable Object storage.
+    const playerCols = this.sql.exec<{ name: string }>("PRAGMA table_info(players)").toArray();
+    if (!playerCols.some((col) => col.name === "name")) {
+      this.sql.exec("ALTER TABLE players ADD COLUMN name TEXT");
+    }
 
     const meta = this.sql
       .exec<{ epoch: string }>("SELECT epoch FROM world_meta WHERE id=1")
@@ -132,7 +140,30 @@ export class World extends DurableObject<Env> {
         Math.max(0, this.seq - MAX_DELTA),
       )
       .toArray();
+    this.playerNames.clear();
+    for (const row of this.sql.exec<{ id: number; name: string }>(
+      "SELECT id, name FROM players WHERE name IS NOT NULL AND name != ''",
+    )) {
+      this.playerNames.set(row.id, row.name);
+    }
     this.hydrated = true;
+  }
+
+  private activeNames(you: number): NameItem[] {
+    if (!this.playerNames.size) return [];
+    const relevant = new Set<number>([you]);
+    for (const tile of this.tilesMap.values()) relevant.add(tile.owner);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const meta = ws.deserializeAttachment() as SocketMeta | null;
+      if (meta?.id && meta.map === MAP) relevant.add(meta.id);
+    }
+    const items: NameItem[] = [];
+    for (const id of relevant) {
+      const name = this.playerNames.get(id);
+      if (name) items.push([id, name]);
+    }
+    return items;
   }
 
   private resolvePlayer(token: string): number {
@@ -316,6 +347,7 @@ export class World extends DurableObject<Env> {
       now,
       seq,
       online,
+      names: this.activeNames(id),
     } as const;
 
     let delta: Tile[] | null = null;
@@ -360,7 +392,7 @@ export class World extends DurableObject<Env> {
     const now = Date.now();
     let rate = this.rates.get(player);
     if (!rate || now - rate.start >= 1000) {
-      rate = { start: now, count: 0, claims: 0, cursors: 0 };
+      rate = { start: now, count: 0, claims: 0, cursors: 0, names: 0 };
       this.rates.set(player, rate);
     }
     if (++rate.count > 60) return this.drop(ws, 1008, "Too many messages");
@@ -370,6 +402,17 @@ export class World extends DurableObject<Env> {
       payload = JSON.parse(raw);
     } catch {
       return this.drop(ws, 1007, "Invalid JSON");
+    }
+
+    if (payload && typeof payload === "object" && "type" in payload && payload.type === "name") {
+      if (++rate.names > 5) return;
+      const clean = normalizeName("name" in payload ? payload.name : undefined);
+      if (!clean) return;
+      if (this.playerNames.get(player) === clean) return;
+      this.sql.exec("UPDATE players SET name = ? WHERE id = ?", clean, player);
+      this.playerNames.set(player, clean);
+      this.broadcastRaw(JSON.stringify({ type: "player", id: player, name: clean } satisfies Message));
+      return;
     }
 
     if (payload && typeof payload === "object" && "type" in payload && payload.type === "cursor") {

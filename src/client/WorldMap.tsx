@@ -27,7 +27,7 @@ import {
   type View,
 } from "./camera";
 import { nearestCell, stepCell } from "./navigation";
-import { destinations, player, tileName, type Destination } from "./places";
+import { destinations, tileName, type Destination } from "./places";
 import { draw, type ArrivalHalo } from "./render";
 import type { World } from "./useWorld";
 
@@ -88,6 +88,7 @@ function CityPicker({
 
   useEffect(() => {
     function onDocKey(e: globalThis.KeyboardEvent) {
+      if (document.querySelector(".name-modal-backdrop")) return;
       if (
         (e.key === "k" || e.key === "K") &&
         !e.metaKey &&
@@ -691,7 +692,7 @@ export function WorldMap({
 
   function onPointerDown(e: Pointer<HTMLCanvasElement>) {
     if (e.button !== 0) return;
-    if (document.querySelector(":popover-open, .city-menu")) return;
+    if (document.querySelector(":popover-open, .city-menu, .name-modal-backdrop")) return;
     stopCameraMotion();
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = pointerPos(e);
@@ -882,7 +883,7 @@ export function WorldMap({
     const prefix = `${tileName(highlightState)} · `;
     if (store.pending.has(highlightState)) return prefix + "Claiming…";
     if (!inspectedTile) return prefix + "Available";
-    const owner = inspectedTile.owner === hud.you ? "Your tile" : player(inspectedTile.owner);
+    const owner = inspectedTile.owner === hud.you ? "Your tile" : store.nameOf(inspectedTile.owner);
     return prefix + owner + (lockSeconds ? ` · Protected ${lockSeconds}s` : "");
   }
 
