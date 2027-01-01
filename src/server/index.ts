@@ -15,6 +15,7 @@ import {
 } from "../protocol";
 
 type Env = {
+  ASSETS: Fetcher;
   WORLD: DurableObjectNamespace<World>;
   WORLD_VERSION?: string;
 };
@@ -30,6 +31,13 @@ const RECENT_OPS_MAX = 4000;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/" || url.pathname === "/index.html") {
+      if (url.hostname === "atlas.nikhilkr23.workers.dev") {
+        return Response.redirect(`https://atlas.aakhorstudio.in/${url.search}`, 302);
+      }
+      return env.ASSETS.fetch(request);
+    }
+
     if (url.pathname !== "/session" && url.pathname !== "/live") {
       return new Response(null, { status: 404 });
     }

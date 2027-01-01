@@ -2,7 +2,7 @@
 
 Atlas is a multiplayer game played on a world map. Everyone shares the same 3,081 land tiles.
 
-**[Play Atlas](https://atlas.nikhilkr23.workers.dev/)**
+**[Play Atlas](https://atlas.aakhorstudio.in/)**
 
 https://github.com/user-attachments/assets/c6aa9d2b-c340-47dd-8a9c-0e27534678e2
 
@@ -60,7 +60,7 @@ Open the local URL printed by Wrangler. You don't need a Cloudflare account to r
 
 ## Deploy
 
-Sign in to Cloudflare with Wrangler, set a unique Worker name in `wrangler.jsonc` and run `npm run deploy`.
+Sign in to Cloudflare with Wrangler. For your own deployment, set a unique Worker name and remove or replace the custom domain in `wrangler.jsonc`. Then run `npm run deploy`.
 
 ### Start a fresh world
 
