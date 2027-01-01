@@ -33,7 +33,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/" || url.pathname === "/index.html") {
       if (url.hostname === "atlas.nikhilkr23.workers.dev") {
-        return Response.redirect(`https://atlas.aakhorstudio.in/${url.search}`, 302);
+        return Response.redirect(`https://atlas.aakhorstudio.in/${url.search}`, 301);
       }
       return env.ASSETS.fetch(request);
     }

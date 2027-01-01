@@ -148,7 +148,7 @@ function NameModal({
     inputRef.current?.focus();
     inputRef.current?.select();
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         e.preventDefault();
         dismissRef.current();
       }
@@ -286,6 +286,29 @@ function App() {
       </header>
 
       <div className="hud-top-right">
+        <button
+          type="button"
+          className="glass-pill icon-btn guide-btn"
+          aria-label="How to play Atlas"
+          aria-haspopup="dialog"
+          aria-controls="how-to-play"
+          title="How to play Atlas"
+          onClick={() => document.querySelector<HTMLDialogElement>("#how-to-play")?.showModal()}
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.4 9a2.7 2.7 0 1 1 4.2 2.25C12.5 12 12 12.4 12 13.4M12 16.5h.01" />
+          </svg>
+        </button>
         <button
           type="button"
           className="glass-pill icon-btn"

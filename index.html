@@ -4,18 +4,57 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f3f8fe" />
+    <title>Atlas – Real-Time Multiplayer Territory Game</title>
     <meta
       name="description"
-      content="A shared world of 3,081 land tiles. Pick a spot, claim it, and watch territories shift live."
+      content="Claim your city, capture territory and compete with players across a shared world map. Play Atlas for free in your browser. No signup required."
     />
-    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <link rel="canonical" href="https://atlas.aakhorstudio.in/" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/mark.svg" />
+    <link rel="icon" type="image/svg+xml" sizes="16x16" href="/favicon.svg" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Atlas" />
+    <meta property="og:url" content="https://atlas.aakhorstudio.in/" />
+    <meta property="og:title" content="Atlas – Real-Time Multiplayer Territory Game" />
+    <meta property="og:description" content="Claim your city on a shared world map. Play for free with friends across 3,081 land tiles. No signup required." />
+    <meta property="og:image" content="https://atlas.aakhorstudio.in/atlas-social.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Atlas world map with colorful territories stretching across a grid of land tiles." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Atlas – Real-Time Multiplayer Territory Game" />
+    <meta name="twitter:description" content="Claim your city on a shared world map. Play for free with friends across 3,081 land tiles. No signup required." />
+    <meta name="twitter:image" content="https://atlas.aakhorstudio.in/atlas-social.png" />
+    <meta name="twitter:image:alt" content="Atlas world map with colorful territories stretching across a grid of land tiles." />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "Atlas",
+        "url": "https://atlas.aakhorstudio.in/",
+        "inLanguage": "en",
+        "mainEntity": {
+          "@type": "VideoGame",
+          "name": "Atlas",
+          "url": "https://atlas.aakhorstudio.in/",
+          "image": "https://atlas.aakhorstudio.in/atlas-social.png",
+          "description": "Atlas is a free real-time multiplayer territory game. Players claim and defend 3,081 land tiles on one shared world map.",
+          "genre": "Strategy",
+          "gamePlatform": "Web browser",
+          "playMode": "https://schema.org/MultiPlayer",
+          "isAccessibleForFree": true
+        }
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
     />
-    <title>Atlas · One shared world</title>
     <script>
       (function () {
         try {
@@ -29,6 +68,39 @@
   </head>
   <body>
     <div id="root"></div>
+    <dialog id="how-to-play" class="glass-panel guide" aria-labelledby="guide-title">
+      <form method="dialog" class="guide-head">
+        <h2 id="guide-title">How to play Atlas</h2>
+        <button class="conn-close" aria-label="Close instructions">×</button>
+      </form>
+      <p>
+        Atlas is a free multiplayer territory game. Everyone plays on the same world map,
+        with 3,081 land tiles that change hands in real time. No account needed.
+      </p>
+      <h3>How do I claim land?</h3>
+      <p>
+        Use <strong>Jump to city</strong> or press <strong>K</strong> to find a spot.
+        Zoom in and tap a land tile to claim it. A white dot marks each tile you own.
+        Claim neighboring tiles to grow your territory.
+      </p>
+      <h3>Can someone take my tiles?</h3>
+      <p>
+        Each tile is protected for three seconds after you claim it. Then anyone can take it.
+        If two players try at once, the first valid claim to reach the server wins.
+      </p>
+      <h3>How do I play with friends?</h3>
+      <p>
+        Select <strong>Copy view</strong> and send the link to a friend. They'll join you
+        at the same spot on the live map.
+      </p>
+      <noscript><p>Enable JavaScript to play Atlas.</p></noscript>
+    </dialog>
+    <noscript>
+      <style>
+        #root, .guide button { display: none; }
+        dialog.guide { display: block; inset: 0; margin: auto; overflow: auto; }
+      </style>
+    </noscript>
     <script type="module" src="/src/client/main.tsx"></script>
   </body>
 </html>

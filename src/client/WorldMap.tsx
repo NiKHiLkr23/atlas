@@ -88,7 +88,7 @@ function CityPicker({
 
   useEffect(() => {
     function onDocKey(e: globalThis.KeyboardEvent) {
-      if (document.querySelector(".name-modal-backdrop")) return;
+      if (document.querySelector(".name-modal-backdrop, dialog[open]")) return;
       if (
         (e.key === "k" || e.key === "K") &&
         !e.metaKey &&

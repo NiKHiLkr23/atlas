@@ -459,7 +459,55 @@ input:focus-visible {
   color: var(--muted);
 }
 
-/* Top-Right: Theme & Share */
+/* How to play */
+.guide {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 22px 24px 24px;
+  overscroll-behavior: contain;
+}
+
+.guide::backdrop {
+  background: rgba(5, 10, 18, 0.32);
+  backdrop-filter: blur(6px);
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.guide-head h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+
+.guide-head button {
+  width: 36px;
+  height: 36px;
+  margin: -4px -6px -4px 0;
+  font-size: 22px;
+}
+
+.guide h3 {
+  margin: 16px 0 0;
+  font-size: 14px;
+}
+
+.guide p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.guide strong {
+  color: var(--ink);
+}
+
+/* Top-Right: Help, Theme & Share */
 .icon-btn,
 .action-btn {
   display: inline-flex;
@@ -848,6 +896,12 @@ html[data-theme="dark"] .name-modal-backdrop {
   .icon-btn {
     width: 40px;
     height: 40px;
+  }
+
+  .guide-btn {
+    position: absolute;
+    top: 48px;
+    right: 0;
   }
 
   .copy-btn {

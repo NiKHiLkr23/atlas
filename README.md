@@ -60,7 +60,7 @@ Open the local URL printed by Wrangler. You don't need a Cloudflare account to r
 
 ## Deploy
 
-Sign in to Cloudflare with Wrangler. For your own deployment, set a unique Worker name and remove or replace the custom domain in `wrangler.jsonc`. Then run `npm run deploy`.
+Sign in to Cloudflare with Wrangler. For your own deployment, set a unique Worker name and replace the domain in `wrangler.jsonc`, `src/server/index.ts`, `index.html`, `public/robots.txt` and `public/sitemap.xml`. Update the old hostname in the Worker if you need a redirect. Then run `npm run deploy`.
 
 ### Start a fresh world
 
